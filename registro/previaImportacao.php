@@ -45,10 +45,16 @@ if ($previa['linhas'] === []) {
     enviarErro("Nada para importar: a aba Ocorrências está vazia e os {$resumo['ja_cadastrados']} alunos da planilha já estão cadastrados. "
         . "Preencha uma linha por entrada atrasada ou saída antecipada.", 422, null, ['resumo' => $resumo]);
 }
-$mensagem = $resumo['novas'] === 0 && $resumo['alunos_novos'] === 0
-    ? "Nada novo para registrar nesta planilha."
-    : "Prévia pronta: confira e confirme para registrar.";
+$entram = $resumo['novas'] + $resumo['alunos_novos'];
+$bloqueio = importacaoBloqueada($previa);
+$mensagem = match (true) {
+    $bloqueio !== null => str_replace('nada foi importado', 'nada é importado enquanto houver erro', $bloqueio),
+    $entram === 0 => "Nada novo para registrar nesta planilha.",
+    default => "Prévia pronta: confira e confirme para registrar.",
+};
 enviarSucesso($mensagem, [
     'arquivo' => ['nome' => $arquivo['nome'], 'hash' => $arquivo['hash']],
     'avisos' => $lido['avisos'],
+    // false quando alguma linha tem erro (a confirmação recusa) ou nada é novo.
+    'pode_importar' => $bloqueio === null && $entram > 0,
 ] + $previa);
