@@ -14,34 +14,28 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * coordenação nova (que agora ganha uma escola própria e vazia) não teria
  * como começar.
  *
- *   { nome_sala, periodo_sala: Matutino | Vespertino | Noturno | Integral | Indefinido,
- *     horario_inicio?: "HH:MM", horario_fim?: "HH:MM" }
+ *   { nome_sala, periodo_sala: Matutino | Vespertino | Noturno | Integral,
+ *     horario_inicio: "HH:MM", horario_fim: "HH:MM" }
  *
- * Sem horário, vale o padrão do período (helpers/calendario.php) - é o
- * horário que decide se uma entrada é atrasada ou uma saída é antecipada.
+ * Período e horário são obrigatórios (problemaNoHorarioDaTurma): é o
+ * horário que decide se uma entrada é atrasada ou uma saída é antecipada,
+ * e a turma sem ele aceitava registro a qualquer hora.
  */
 $idCoordenacao = autenticar();
 $idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
 
 $dados = json_decode(file_get_contents("php://input"), true) ?? [];
 $nome = $dados["nome_sala"] ?? null;
-$periodo = $dados["periodo_sala"] ?? 'Indefinido';
+$periodo = $dados["periodo_sala"] ?? null;
 $inicio = $dados["horario_inicio"] ?? null;
 $fim = $dados["horario_fim"] ?? null;
 
 if (!campoPreenchido($nome) || mb_strlen(trim($nome)) > 50) {
     enviarErro("Informe o nome da turma (até 50 caracteres).", 422);
 }
-// Os mesmos valores do CHECK chk_periodo_sala do banco (migração 008).
-if (!in_array($periodo, PERIODOS_TURMA, true)) {
-    enviarErro("Período inválido: use Matutino, Vespertino, Noturno, Integral ou Indefinido.", 422);
-}
-if (($inicio !== null && !horaValida($inicio)) || ($fim !== null && !horaValida($fim))) {
-    enviarErro("Horário inválido: use HH:MM (ex.: 07:00).", 422);
-}
-$horario = horarioDaTurma($periodo, $inicio, $fim);
-if (minutosDoDia($horario['fim']) <= minutosDoDia($horario['inicio'])) {
-    enviarErro("O fim da aula precisa ser depois do início.", 422);
+$problema = problemaNoHorarioDaTurma($periodo, $inicio, $fim);
+if ($problema !== null) {
+    enviarErro($problema, 422);
 }
 
 $nome = preg_replace('/\s+/u', ' ', trim($nome));
@@ -61,7 +55,7 @@ try {
     ");
     $insere->execute([$nome, $periodo, $idEscola, $inicio, $fim]);
 
-    enviarSucesso("Turma cadastrada.", $insere->fetch(PDO::FETCH_ASSOC) + ["horario" => $horario], 201);
+    enviarSucesso("Turma cadastrada.", $insere->fetch(PDO::FETCH_ASSOC) + ["horario" => horarioDaTurma($periodo, $inicio, $fim)], 201);
 } catch (PDOException $erro) {
     enviarErro("Erro no servidor ao cadastrar a turma.", 500, $erro);
 }

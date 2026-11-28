@@ -11,11 +11,13 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
 /**
  * A gestão altera uma turma: nome, período e horário.
  *
- *   { id_sala, nome_sala?, periodo_sala?, horario_inicio?: "HH:MM" | null, horario_fim?: "HH:MM" | null }
+ *   { id_sala, nome_sala?, periodo_sala?, horario_inicio?: "HH:MM", horario_fim?: "HH:MM" }
  *
- * horário null volta ao padrão do período. O horário decide o que é
- * entrada atrasada e saída antecipada; mudar não altera os registros já
- * feitos.
+ * O que não vem fica como está, mas a turma salva precisa cumprir a regra
+ * de toda turma (problemaNoHorarioDaTurma): período conhecido e início e
+ * fim da aula. Horário null não "volta ao padrão" mais: a turma antiga sem
+ * horário só é salva quando ganha um. O horário decide o que é entrada
+ * atrasada e saída antecipada; mudar não altera os registros já feitos.
  */
 $idCoordenacao = autenticar();
 $conta = exigirGestor($conexao, $idCoordenacao);
@@ -42,16 +44,11 @@ try {
     if (!campoPreenchido($nome) || mb_strlen(trim($nome)) > 50) {
         enviarErro("Informe o nome da turma (até 50 caracteres).", 422);
     }
-    if (!in_array($periodo, PERIODOS_TURMA, true)) {
-        enviarErro("Período inválido: use Matutino, Vespertino, Noturno, Integral ou Indefinido.", 422);
-    }
-    if (($inicio !== null && !horaValida($inicio)) || ($fim !== null && !horaValida($fim))) {
-        enviarErro("Horário inválido: use HH:MM (ex.: 07:00).", 422);
+    $problema = problemaNoHorarioDaTurma($periodo, $inicio, $fim);
+    if ($problema !== null) {
+        enviarErro($problema, 422);
     }
     $horario = horarioDaTurma($periodo, $inicio, $fim);
-    if (minutosDoDia($horario['fim']) <= minutosDoDia($horario['inicio'])) {
-        enviarErro("O fim da aula precisa ser depois do início.", 422);
-    }
     $nome = preg_replace('/\s+/u', ' ', trim($nome));
 
     $repetida = $conexao->prepare("SELECT 1 FROM tb_sala WHERE id_escola = ? AND lower(nome_sala) = lower(?) AND id_sala <> ?");

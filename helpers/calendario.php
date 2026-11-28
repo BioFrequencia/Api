@@ -20,12 +20,17 @@ require_once __DIR__ . '/tempo.php';
  * calendarioDaEscola(), que só lê o banco.
  */
 
-const PERIODOS_TURMA = ['Matutino', 'Vespertino', 'Noturno', 'Integral', 'Indefinido'];
+/**
+ * Os períodos que uma turma pode gravar. "Indefinido" (o CHECK do banco
+ * ainda aceita) só existe nas turmas antigas: continua sendo lido, mas não
+ * é mais gravado - era a "turma de 24 horas" (ver problemaNoHorarioDaTurma).
+ */
+const PERIODOS_TURMA = ['Matutino', 'Vespertino', 'Noturno', 'Integral'];
 
 /**
- * Horário de cada período quando a turma não tem um próprio (o mais
- * comum na rede estadual). A gestão ajusta o de cada turma em
- * Configurações da escola.
+ * Horário de cada período: sugestão para preencher a tela e o que vale nas
+ * turmas antigas sem horário gravado. Turma nova ou editada sempre grava o
+ * próprio horário; o "Indefinido" (dia escolar inteiro) só sobra nas antigas.
  */
 const HORARIO_PADRAO_PERIODO = [
     'Matutino'   => ['07:00', '12:20'],
@@ -154,6 +159,49 @@ function horaDeMinutos(int $minutos): string {
 /** 'HH:MM' válido (00:00 a 23:59). */
 function horaValida($valor): bool {
     return is_string($valor) && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $valor) === 1;
+}
+
+/**
+ * A regra de toda turma gravada - cadastro, edição e importação: período
+ * conhecido e o horário da aula explícito, com o fim depois do início.
+ * Sem horário, a turma caía no "Indefinido" (07:00 às 23:00) e aceitava
+ * entrada atrasada e saída antecipada a qualquer hora; por isso nada aqui
+ * é completado sozinho. Devolve o problema para a coordenação, ou null
+ * quando a turma pode ser gravada.
+ */
+function problemaNoHorarioDaTurma($periodo, $inicio, $fim): ?string {
+    if ($periodo === null || $periodo === '') {
+        return 'Informe o período da turma: Matutino, Vespertino, Noturno ou Integral.';
+    }
+    if ($periodo === 'Indefinido') {
+        return 'O período "Indefinido" não é mais aceito: escolha Matutino, Vespertino, Noturno ou Integral.';
+    }
+    if (!in_array($periodo, PERIODOS_TURMA, true)) {
+        return 'Período inválido: use Matutino, Vespertino, Noturno ou Integral.';
+    }
+    if ($inicio === null || $inicio === '' || $fim === null || $fim === '') {
+        return 'Informe o início e o fim da aula (HH:MM, ex.: 07:00 e 12:20).';
+    }
+    if (!horaValida($inicio) || !horaValida($fim)) {
+        return 'Horário inválido: use HH:MM (ex.: 07:00).';
+    }
+    if (minutosDoDia($fim) <= minutosDoDia($inicio)) {
+        return 'O fim da aula precisa ser depois do início.';
+    }
+    return null;
+}
+
+/**
+ * A turma tem horário de verdade? Sim com um período conhecido (vale o
+ * horário dele) ou com início e fim gravados. Não só na turma antiga
+ * "Indefinido" (ou sem período) e sem horário: a tela pede à gestão que
+ * defina, porque até lá ela aceita registro das 07:00 às 23:00.
+ */
+function horarioDefinido(?string $periodo, ?string $inicio, ?string $fim): bool {
+    if (in_array($periodo, PERIODOS_TURMA, true)) {
+        return true;
+    }
+    return $inicio !== null && $inicio !== '' && $fim !== null && $fim !== '';
 }
 
 function dataBr(string $data): string {
