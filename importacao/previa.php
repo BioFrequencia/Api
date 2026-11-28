@@ -16,6 +16,7 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * para garantir que o que entra é o que a coordenação revisou.
  *
  * Resposta: { arquivo: {nome, hash}, avisos: [...], resumo: {...},
+ *   pode_importar: false quando alguma linha tem erro (a confirmação recusa) ou nada é novo,
  *   turmas: [{linha, nome, periodo, inicio, fim, situacao: nova|existente|erro, erros, avisos}],
  *   alunos: [{linha, nome, turma, nascimento, genero, responsavel, situacao: novo|existente|erro, erros, avisos}] }
  */
@@ -37,10 +38,14 @@ try {
 $previa = montarPreviaDaImportacao($abas, $escola);
 $resumo = $previa['resumo'];
 $entram = $resumo['turmas_novas'] + $resumo['alunos_novos'] + $resumo['alunos_completados'];
-$mensagem = $entram === 0
-    ? "Nada novo para cadastrar nesta planilha."
-    : "Prévia pronta: confira e confirme para cadastrar.";
+$bloqueio = importacaoBloqueada($previa);
+$mensagem = match (true) {
+    $bloqueio !== null => str_replace('nada foi importado', 'nada é importado enquanto houver erro', $bloqueio),
+    $entram === 0 => "Nada novo para cadastrar nesta planilha.",
+    default => "Prévia pronta: confira e confirme para cadastrar.",
+};
 enviarSucesso($mensagem, [
     'arquivo' => ['nome' => $arquivo['nome'], 'hash' => $arquivo['hash']],
     'avisos' => $abas['avisos'],
+    'pode_importar' => $bloqueio === null && $entram > 0,
 ] + $previa);

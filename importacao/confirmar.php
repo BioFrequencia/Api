@@ -19,7 +19,8 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *   duas importações ao mesmo tempo não cadastram o mesmo aluno duas vezes.
  * - A conferência é refeita dentro da transação, com o banco de agora:
  *   o que outra pessoa cadastrou depois da prévia fica de fora.
- * - Linhas com erro e o que a escola já tem não entram (a prévia mostrou).
+ * - Com qualquer linha com erro, nada entra (422): a coordenação corrige a
+ *   planilha e envia de novo. O que a escola já tem fica como está.
  */
 $idCoordenacao = autenticar();
 $idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
@@ -45,6 +46,11 @@ try {
     $conexao->prepare("SELECT pg_advisory_xact_lock(4344143, ?)")->execute([$idEscola]);
     $escola = dadosDaEscolaParaImportacao($conexao, $idEscola, $abas);
     $previa = montarPreviaDaImportacao($abas, $escola);
+    $bloqueio = importacaoBloqueada($previa);
+    if ($bloqueio !== null) {
+        $conexao->rollBack();
+        enviarErro($bloqueio, 422, null, ['resumo' => $previa['resumo']]);
+    }
     if ($previa['resumo']['turmas_novas'] + $previa['resumo']['alunos_novos'] + $previa['resumo']['alunos_completados'] === 0) {
         $conexao->rollBack();
         enviarErro("Nada novo para cadastrar: tudo o que é válido nesta planilha a escola já tem.", 422, null, ['resumo' => $previa['resumo']]);

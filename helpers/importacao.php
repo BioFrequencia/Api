@@ -17,12 +17,16 @@
  *
  * Os campos são os que o banco já tem (turma: nome, período e horário;
  * aluno: nome, turma, nascimento e gênero; responsável: nome, CPF,
- * telefone, e-mail, parentesco e canal). Só o nome e a turma são
- * obrigatórios: turma sem período entra como "Indefinido" e aluno sem data
- * de nascimento ou gênero entra sem a data e com gênero "Indefinido" (dá
- * para completar depois importando de novo com os dados). Não há
- * matrícula/RA no banco: o aluno repetido é reconhecido pelo nome + data de
- * nascimento na escola ou, sem a data, pelo nome na mesma turma.
+ * telefone, e-mail, parentesco e canal). Turma nova precisa do nome, do
+ * período e do início e fim da aula - a mesma regra do cadastro manual
+ * (problemaNoHorarioDaTurma). Aluno precisa do nome e da turma; sem data de
+ * nascimento ou gênero entra sem a data e com gênero "Indefinido" (dá para
+ * completar depois importando de novo com os dados). Não há matrícula/RA
+ * no banco: o aluno repetido é reconhecido pelo nome + data de nascimento
+ * na escola ou, sem a data, pelo nome na mesma turma.
+ *
+ * Qualquer linha com erro bloqueia a importação inteira
+ * (importacaoBloqueada): a coordenação corrige a planilha e envia de novo.
  */
 
 require_once __DIR__ . '/validacao.php';
@@ -241,12 +245,13 @@ function lerDataDeNascimento($valor): array {
 
 /**
  * Uma linha da aba Turmas, conferida sozinha. Devolve os valores já
- * arrumados, a lista de erros (vazia quando a linha serve) e os avisos.
- * Período em branco: a turma entra como "Indefinido".
+ * arrumados e a lista de erros (vazia quando a linha serve). Período,
+ * início e fim da aula são obrigatórios, como no cadastro manual: a turma
+ * sem horário virava "Indefinido" (07:00 às 23:00) e aceitava entrada
+ * atrasada e saída antecipada a qualquer hora. Nada é completado sozinho.
  */
 function conferirLinhaDeTurma(array $valores): array {
     $erros = [];
-    $avisos = [];
     $nome = textoDaCelula($valores['turma'] ?? null);
     if ($nome === '') {
         $erros[] = 'falta o nome da turma';
@@ -256,23 +261,26 @@ function conferirLinhaDeTurma(array $valores): array {
     $textoPeriodo = textoDaCelula($valores['periodo'] ?? null);
     $periodo = lerPeriodo($textoPeriodo);
     if ($textoPeriodo === '') {
-        $periodo = 'Indefinido';
-        $avisos[] = 'sem período: a turma entra como "Indefinido" (dá para mudar depois em Turmas)';
+        $erros[] = 'falta o período (Matutino, Vespertino, Noturno ou Integral)';
     } elseif ($periodo === null) {
         $erros[] = "período \"{$textoPeriodo}\" desconhecido (use Matutino, Vespertino, Noturno ou Integral)";
     }
     [$inicio, $erroInicio] = lerHora($valores['inicio'] ?? null);
     [$fim, $erroFim] = lerHora($valores['fim'] ?? null);
-    if ($erroInicio !== null) $erros[] = 'início da aula: ' . $erroInicio;
-    if ($erroFim !== null) $erros[] = 'fim da aula: ' . $erroFim;
-    if ($erroInicio === null && $erroFim === null) {
-        if (($inicio === null) !== ($fim === null)) {
-            $erros[] = 'informe o início e o fim da aula (ou deixe os dois em branco para usar o horário do período)';
-        } elseif ($inicio !== null && minutosDoDia($fim) <= minutosDoDia($inicio)) {
-            $erros[] = 'o fim da aula precisa ser depois do início';
-        }
+    if ($erroInicio !== null) {
+        $erros[] = 'início da aula: ' . $erroInicio;
+    } elseif ($inicio === null) {
+        $erros[] = 'falta o início da aula (ex.: 07:00)';
     }
-    return ['nome' => $nome, 'periodo' => $periodo, 'inicio' => $inicio, 'fim' => $fim, 'erros' => $erros, 'avisos' => $avisos];
+    if ($erroFim !== null) {
+        $erros[] = 'fim da aula: ' . $erroFim;
+    } elseif ($fim === null) {
+        $erros[] = 'falta o fim da aula (ex.: 12:20)';
+    }
+    if ($inicio !== null && $fim !== null && minutosDoDia($fim) <= minutosDoDia($inicio)) {
+        $erros[] = 'o fim da aula precisa ser depois do início';
+    }
+    return ['nome' => $nome, 'periodo' => $periodo, 'inicio' => $inicio, 'fim' => $fim, 'erros' => $erros, 'avisos' => []];
 }
 
 /**
@@ -401,6 +409,12 @@ function montarPreviaDaImportacao(array $abas, array $escola): array {
             $linha['erros'][] = 'turma repetida na planilha (linha ' . $turmas[$turmasDoArquivo[$compacta]]['linha'] . ')';
         }
         $daEscola = $linha['nome'] !== '' ? $chaveNaEscola($linha['nome']) : null;
+        if ($daEscola !== null && !isset($turmasDoArquivo[$compacta])) {
+            // A turma que a escola já tem fica como está: o horário dela muda
+            // em Escola > Turmas e horários, não pela planilha. Por isso a
+            // linha dela não precisa do período nem do horário.
+            $linha['erros'] = [];
+        }
         if ($linha['erros'] !== []) {
             $linha['situacao'] = 'erro';
         } elseif ($daEscola !== null) {
@@ -573,4 +587,32 @@ function mensagemDaImportacao(int $turmas, int $alunos, int $responsaveis, int $
         return 'Importação concluída: nada novo foi cadastrado.';
     }
     return 'Importação concluída: ' . implode('; ', $frases) . '.';
+}
+
+/**
+ * Quantas linhas (de todas as abas da prévia) têm erro. Com qualquer uma,
+ * a importação inteira fica bloqueada: a prévia mostra os erros e a
+ * confirmação recusa sem gravar nada - a coordenação corrige a planilha e
+ * envia de novo. Função pura.
+ */
+function linhasComErroNaPrevia(array $previa): int {
+    $erros = 0;
+    foreach (['turmas', 'alunos', 'linhas'] as $aba) {
+        foreach ($previa[$aba] ?? [] as $linha) {
+            if (($linha['situacao'] ?? '') === 'erro') {
+                $erros++;
+            }
+        }
+    }
+    return $erros;
+}
+
+/** A frase da recusa quando a planilha tem linha com erro; null quando pode importar. Função pura. */
+function importacaoBloqueada(array $previa): ?string {
+    $erros = linhasComErroNaPrevia($previa);
+    if ($erros === 0) {
+        return null;
+    }
+    return 'A planilha tem ' . $erros . ($erros === 1 ? ' linha com erro' : ' linhas com erro')
+        . '. Corrija e envie de novo: nada foi importado.';
 }

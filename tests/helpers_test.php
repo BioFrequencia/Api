@@ -601,8 +601,25 @@ afirmar('importação: turma sem nome, com período desconhecido e só o início
 afirmar('importação: fim da aula antes do início', in_array('o fim da aula precisa ser depois do início',
     conferirLinhaDeTurma(['turma' => '1º A', 'periodo' => 'Matutino', 'inicio' => '12:00', 'fim' => '07:00'])['erros'], true));
 $turmaSemPeriodo = conferirLinhaDeTurma(['turma' => '1A', 'periodo' => '']);
-afirmar('importação: turma sem período entra como "Indefinido", com aviso', $turmaSemPeriodo['erros'] === []
-    && $turmaSemPeriodo['periodo'] === 'Indefinido' && count($turmaSemPeriodo['avisos']) === 1);
+afirmar('importação: turma sem período nem horário é erro (nada é completado, nada de "Indefinido")', $turmaSemPeriodo['periodo'] === null
+    && $turmaSemPeriodo['erros'] === ['falta o período (Matutino, Vespertino, Noturno ou Integral)', 'falta o início da aula (ex.: 07:00)',
+        'falta o fim da aula (ex.: 12:20)'], $turmaSemPeriodo);
+afirmar('importação: só o início da aula é erro', conferirLinhaDeTurma(['turma' => '1A', 'periodo' => 'manhã', 'inicio' => '07:00'])['erros']
+    === ['falta o fim da aula (ex.: 12:20)']);
+afirmar('importação: horário do Excel (fração do dia) e "7h" continuam valendo',
+    conferirLinhaDeTurma(['turma' => '1A', 'periodo' => 'Matutino', 'inicio' => 0.2916666667, 'fim' => '12h20'])['erros'] === []);
+
+// A regra de toda turma gravada (cadastro, edição, importação).
+afirmar('turma: período e horário certos passam', problemaNoHorarioDaTurma('Matutino', '07:00', '12:20') === null);
+afirmar('turma: sem período é recusada', str_contains((string) problemaNoHorarioDaTurma(null, '07:00', '12:20'), 'Informe o período'));
+afirmar('turma: "Indefinido" não é mais gravado', str_contains((string) problemaNoHorarioDaTurma('Indefinido', '07:00', '23:00'), 'Indefinido'));
+afirmar('turma: período desconhecido', str_contains((string) problemaNoHorarioDaTurma('Madrugada', '07:00', '12:20'), 'Período inválido'));
+afirmar('turma: sem início ou sem fim é recusada (o padrão do período não é usado sozinho)',
+    problemaNoHorarioDaTurma('Matutino', null, null) !== null && problemaNoHorarioDaTurma('Matutino', '07:00', '') !== null);
+afirmar('turma: hora fora do formato', str_contains((string) problemaNoHorarioDaTurma('Matutino', '7h', '12:20'), 'HH:MM'));
+afirmar('turma: fim antes do início', problemaNoHorarioDaTurma('Vespertino', '18:20', '13:00') === 'O fim da aula precisa ser depois do início.');
+afirmar('turma: horário definido com período conhecido ou com início e fim', horarioDefinido('Noturno', null, null)
+    && horarioDefinido('Indefinido', '07:00', '12:20') && !horarioDefinido('Indefinido', null, null) && !horarioDefinido(null, '07:00', null));
 
 $alunoOk = conferirLinhaDeAluno(['nome' => 'Ana Lima', 'turma' => '1º A', 'nascimento' => '02/03/2015', 'genero' => 'F']);
 afirmar('importação: aluno sem responsável', $alunoOk['erros'] === [] && $alunoOk['responsavel'] === null && $alunoOk['nascimento'] === '2015-03-02'
@@ -640,8 +657,8 @@ $escola = [
 $previa = montarPreviaDaImportacao([
     'turmas' => [
         [2, ['turma' => '1º A', 'periodo' => 'Matutino']],
-        [3, ['turma' => '2º B', 'periodo' => 'Vespertino']],
-        [4, ['turma' => '2º  b', 'periodo' => 'Vespertino']],
+        [3, ['turma' => '2º B', 'periodo' => 'Vespertino', 'inicio' => '13:00', 'fim' => '18:20']],
+        [4, ['turma' => '2º  b', 'periodo' => 'Vespertino', 'inicio' => '13:00', 'fim' => '18:20']],
         [5, ['turma' => '3º C', 'periodo' => 'madrugada']],
     ],
     'alunos' => [
@@ -676,6 +693,10 @@ afirmar('importação: resumo da prévia', $previa['resumo'] === [
     'alunos_novos' => 3, 'alunos_completados' => 0, 'alunos_existentes' => 1, 'alunos_com_erro' => 5,
     'responsaveis_novos' => 1, 'responsaveis_vinculados' => 2,
 ]);
+afirmar('importação: com linhas com erro, nada é importado (7 linhas, das duas abas)', linhasComErroNaPrevia($previa) === 7
+    && importacaoBloqueada($previa) === 'A planilha tem 7 linhas com erro. Corrija e envie de novo: nada foi importado.');
+afirmar('importação: sem erro, a importação segue', importacaoBloqueada(['turmas' => [['situacao' => 'nova']], 'alunos' => [['situacao' => 'existente']]]) === null
+    && importacaoBloqueada(['linhas' => [['situacao' => 'erro']]]) === 'A planilha tem 1 linha com erro. Corrija e envie de novo: nada foi importado.');
 // Aluno cadastrado antes sem data de nascimento (pela planilha de entradas e saídas): a importação completa, não duplica.
 $escolaComIncompleto = $escolaVazia;
 $escolaComIncompleto['turmas'] = ['1o a' => ['id_sala' => 7, 'nome_sala' => '1º A']];
@@ -695,7 +716,7 @@ afirmar('importação: aluno incompleto numa linha também sem data fica como es
     $semDataDoIncompleto['alunos'][0]['situacao'] === 'existente' && $semDataDoIncompleto['alunos'][0]['turma'] === '1º A'
     && str_contains($semDataDoIncompleto['alunos'][0]['avisos'][0], 'preencha a data'), $semDataDoIncompleto['alunos']);
 
-// A planilha só com nome e turma (como a da escola: sem período, nascimento e gênero).
+// A planilha só com nome e turma (como a da escola: sem período, horário, nascimento e gênero).
 $escolaCom1A = $escolaVazia;
 $escolaCom1A['turmas'] = ['1o a' => ['id_sala' => 7, 'nome_sala' => '1º A']];
 $escolaCom1A['por_turma'] = ['carla dias|1a' => true];
@@ -709,12 +730,13 @@ $soNomes = montarPreviaDaImportacao([
         [6, ['nome' => 'Ana Nova', 'turma' => '2B']],
     ],
 ], $escolaCom1A);
-afirmar('importação: "1A" é a turma "1º A" da escola; "2B" é nova (Indefinido) e "2 b" repetida',
-    $situacoes($soNomes['turmas']) === ['2:existente', '3:nova', '4:erro'] && $soNomes['turmas'][1]['periodo'] === 'Indefinido'
+afirmar('importação: "1A" é a turma "1º A" da escola (fica como está, mesmo sem horário); "2B" sem período e horário é erro; "2 b" repetida',
+    $situacoes($soNomes['turmas']) === ['2:existente', '3:erro', '4:erro']
     && str_contains($soNomes['turmas'][0]['avisos'][0], '"1º A"'), $soNomes['turmas']);
-afirmar('importação: só nome e turma - novos, repetido na mesma turma, já na escola e homônimo em outra turma',
-    $situacoes($soNomes['alunos']) === ['2:novo', '3:novo', '4:erro', '5:existente', '6:novo']
+afirmar('importação: só nome e turma - novo na turma da escola, repetido, já na escola; turma nova sem horário barra os alunos dela',
+    $situacoes($soNomes['alunos']) === ['2:novo', '3:erro', '4:erro', '5:existente', '6:erro']
     && $soNomes['alunos'][0]['turma'] === '1º A' && $soNomes['alunos'][0]['genero'] === 'Indefinido' && $soNomes['alunos'][0]['nascimento'] === null
+    && str_contains(implode(' ', $soNomes['alunos'][1]['erros']), 'tem erro na aba Turmas')
     && str_contains(implode(' ', $soNomes['alunos'][2]['erros']), 'repetido na planilha (linha 2)'), $soNomes['alunos']);
 $dataDiferente = montarPreviaDaImportacao(['alunos' => [
     [2, ['nome' => 'Davi', 'turma' => '1A', 'nascimento' => '01/01/2015']],
