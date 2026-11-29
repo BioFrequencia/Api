@@ -95,6 +95,11 @@ automáticas (sem `BEGIN`/`COMMIT`, idempotentes, sem `CONCURRENTLY`) em
 > tb_backup_nome_aluno b WHERE b.id_aluno = a.id_aluno;`. Ver
 > `docs/ARQUITETURA.md`, item 11.
 
+> **Migração 017 (contato comercial):** só cria `tb_contato_comercial`, das
+> mensagens do formulário do site público (ver "Contato comercial do site
+> público"). Para desfazer: `DROP TABLE tb_contato_comercial; DELETE FROM
+> tb_migracao WHERE numero = 17;`.
+
 Alternativamente, os arquivos individuais em `database/migrations/`
 (`001_schema_base.sql` reproduz o schema original de produção, com as
 mesmas restrições CHECK/UNIQUE - não precisa rodar lá; `002`, `003`,
@@ -154,7 +159,9 @@ user/             coordenação, alunos, turmas, entradas atrasadas e saídas an
 registro/         registros do dia (entradas atrasadas e saídas), remoção pela gestão e importação
                   do que foi anotado sem internet (modelo .xlsx, prévia e confirmação)
 escola/           busca no catálogo de escolas, configuração, horários, calendário e equipe da escola
-admin/            painel da equipe do sistema (ADMIN_EMAILS): escolas, contas, chamados, catálogo
+admin/            painel da equipe do sistema (ADMIN_EMAILS): escolas, contas, chamados, catálogo,
+                  contatos do site
+publico/          o que o site público chama sem login: formulário de contato
 conta/            minha conta: perfil, senha, preferências, dispositivos conectados,
                   confirmação do e-mail (link do cadastro e da troca de e-mail)
 suporte/          chamados de suporte abertos pela coordenação
@@ -282,6 +289,51 @@ com `admin/testarEnvio.php` (`canal`, `destino`): uma mensagem de teste para o
 próprio e-mail ou celular, pelo mesmo caminho dos avisos, que responde se o
 provedor aceitou ou por que recusou.
 
+## Contato comercial do site público
+
+O formulário de contato da página pública do site (sem login) grava em
+`tb_contato_comercial` (migração 017); as regras ficam em
+`helpers/contatoComercial.php`.
+
+- `publico/contato.php` (sem token) — `{ nome, email, telefone?, escola?,
+  cargo?, mensagem, consentimento: true, site: "" }`. 201 `{ id_contato }`
+  com "Recebemos sua mensagem. A equipe do BioFrequência vai responder pelo
+  e-mail informado."; 422 com a mensagem do campo e `dados.campo` (nome 2 a
+  120 caracteres, e-mail válido até 150, telefone opcional com 10 ou 11
+  dígitos, escola até 150, cargo até 80, mensagem 10 a 2000,
+  `consentimento` exatamente `true`); 429 "Recebemos muitas mensagens
+  agora. Tente de novo mais tarde." com 5 mensagens da mesma rede na
+  última hora ou 100 no total nas últimas 24 horas.
+  - `site` é um campo escondido contra robôs: preenchido, a resposta é o
+    mesmo 201 (com `id_contato: null`) e nada é gravado nem avisado.
+  - A equipe (`ADMIN_EMAILS`) recebe um e-mail pelo remetente do sistema,
+    com "responder para" o e-mail de quem escreveu. Sem provedor, ou se ele
+    recusar, a mensagem continua gravada e a resposta continua 201.
+- `admin/contatos.php` (equipe do sistema) — `{ pagina?, so_novos? }` →
+  `{ contatos: [{ id_contato, nome, email, telefone, escola, cargo,
+  mensagem, criado_em, lido_em, lido_por }], pagina_atual, total_paginas,
+  total_registros, novos }`, mais novos primeiro, 20 por página; `lido_por`
+  é o nome da conta que marcou e `novos` é o total ainda não lido.
+- `admin/marcarContatoLido.php` (equipe do sistema) — `{ id_contato, lido:
+  true | false }` → `{ id_contato, lido_em }`; 404 para contato que não
+  existe. Os dois respondem 404 a quem não é da equipe, como o resto de
+  `admin/`.
+
+**LGPD.** Só entra mensagem com o consentimento marcado, e os dados servem
+só para responder ao contato. O IP de quem escreveu nunca é gravado:
+`ip_hash` é o HMAC-SHA256 do IP com uma chave derivada da `JWT_SECRET_KEY`
+(fora do banco), usado só para o limite por rede. Pedido de exclusão do
+titular: `DELETE FROM tb_contato_comercial WHERE lower(email) =
+lower('<e-mail>')`. Nenhum preço ou plano comercial aparece na API.
+
+**O IP atrás do proxy.** No Render a API fica atrás do balanceador, e o
+`REMOTE_ADDR` é o dele: com `CONFIAR_PROXY=1` (já no `render.yaml`) vale o
+último endereço do `X-Forwarded-For` (o que o balanceador acrescentou: o do Render acrescenta ao cabeçalho recebido, e o começo dele pode ser forjado). Sem a variável o cabeçalho é
+ignorado, porque qualquer cliente o escreve — não ligue num servidor exposto
+direto. Quem forjar o cabeçalho atrás do proxy para trocar de "rede" ainda
+esbarra no limite do dia (100 no total). Os testes no Docker e no CI ligam
+a variável para simular redes diferentes.
+
 ## Segurança
 
 - Senhas com Argon2id (`helpers/senha.php`, parâmetros mínimos do
@@ -323,6 +375,7 @@ provedor aceitou ou por que recusou.
 | `WHATSAPP_TEMPLATE`, `WHATSAPP_TEMPLATE_IDIOMA` | não | Modelo aprovado pela Meta, com uma variável (`{{1}}`) que recebe a mensagem, e o idioma (padrão `pt_BR`). Fora da janela de 24 h a Meta só entrega modelos. |
 | `EMAIL_API_URL`, `EMAIL_API_TOKEN`, `EMAIL_REMETENTE` | para o cadastro | E-mail por HTTP, no formato da API do Resend (`{from, to[], subject, text, html}` com token Bearer): o link de confirmação de quem se cadastra, os avisos de aprovação e os avisos por e-mail aos responsáveis. O Render não tem servidor de e-mail, então `mail()` não entrega nada lá. Sem provedor, a equipe do sistema confirma o e-mail das contas novas à mão em `/admin`. |
 | `SMTP_REMETENTE` | não | Alternativa ao e-mail por HTTP: remetente para o `mail()` do PHP, num servidor com sendmail. |
+| `CONFIAR_PROXY` | no Render | `1` quando a API fica atrás de um proxy (o balanceador do Render): o formulário de contato do site lê o IP do último endereço do `X-Forwarded-For` (o que o balanceador acrescentou), para o limite por rede. Sem ela vale o `REMOTE_ADDR`. Nunca ligue num servidor exposto direto: qualquer um forja o cabeçalho. |
 | `PROVEDORES_FALSOS_URL` | **só nos testes** | Manda as chamadas dos canais próprios das escolas (Brevo, Resend, Meta) para o servidor falso `tests/mock_provedores.php`. Nunca defina em produção: o diagnóstico do envio acusa como erro. |
 
 Cada escola também pode ter o **próprio e-mail e WhatsApp** (migração 015),

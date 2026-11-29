@@ -199,6 +199,17 @@ App (celular)     --HTTPS + HMAC-------->  API (Render)
      muda de turma, marca quem repetiu e quem saiu, fecha e abre as
      matrículas, encerra (se pedido) as turmas que ficaram vazias e grava o
      ano encerrado - o mesmo ano não encerra duas vezes.
+12. **Contato comercial do site público** (migração 017,
+   `helpers/contatoComercial.php`): o formulário da página pública, sem
+   login, chama `publico/contato.php`. Campo escondido `site` contra robôs
+   (preenchido: 201 e nada gravado), consentimento obrigatório (LGPD) e
+   limite contado na própria tabela - 5 por rede na última hora e 100 no
+   dia, sob `pg_advisory_xact_lock`. A rede é o HMAC do IP com uma chave
+   derivada da `JWT_SECRET_KEY`; o IP nunca é gravado, e o
+   `X-Forwarded-For` só vale com `CONFIAR_PROXY=1` (Render). A equipe do
+   sistema recebe um e-mail ("responder para" o visitante; falhar no envio
+   não derruba o contato), lê em `admin/contatos.php` e marca em
+   `admin/marcarContatoLido.php`. Contrato completo no README.
 
 ## Tempo e fuso
 
@@ -217,7 +228,8 @@ calendário da escola.
 | Render | `JWT_SECRET_KEY` | Gerada pelo Render (render.yaml) |
 | Render | `CORS_ORIGENS` | Origens do site, separadas por vírgula; aceita `*` num trecho do host para os previews da Vercel |
 | Render | `SITE_URL` | Endereço do site nos links dos e-mails |
-| Render | `ADMIN_EMAILS` | E-mails da equipe do sistema (área `/admin`; aprova as contas novas) |
+| Render | `ADMIN_EMAILS` | E-mails da equipe do sistema (área `/admin`; aprova as contas novas e recebe os contatos do site) |
+| Render | `CONFIAR_PROXY` | `1` (render.yaml): o IP do formulário de contato vem do `X-Forwarded-For` do balanceador |
 | Render | `EMAIL_API_URL`, `EMAIL_API_TOKEN`, `EMAIL_REMETENTE` | E-mail (formato do Resend): confirmação de cadastro, aprovações e avisos aos responsáveis |
 | Render | `WHATSAPP_API_URL`, `WHATSAPP_TOKEN`, `SMTP_REMETENTE` | Opcionais: WhatsApp dos avisos e e-mail por `mail()` |
 | Vercel (site) | `NEXT_PUBLIC_API_URL` | URL pública da API. Sem ela, o login mostra erro de configuração (nunca usa localhost) |

@@ -38,6 +38,7 @@ require_once __DIR__ . '/../helpers/testeEnvio.php';
 require_once __DIR__ . '/../helpers/resumoPeriodico.php';
 require_once __DIR__ . '/../helpers/anoLetivo.php';
 require_once __DIR__ . '/../helpers/migracoes.php';
+require_once __DIR__ . '/../helpers/contatoComercial.php';
 
 $totalTestes = 0;
 $falhas = [];
@@ -1278,6 +1279,72 @@ afirmar('recusa: token da Meta vencido explicado', str_contains(motivoDaFalhaDoP
 afirmar('recusa: desconhecida fica só com o código e a mensagem', motivoDaFalhaDoProvedor(500, json_encode(['message' => 'boom']), 'e-mail') === 'e-mail: o provedor recusou (HTTP 500) - boom');
 afirmar('diagnóstico: provedores falsos no ambiente viram erro', in_array('erro', array_column(
     avisosDaConfiguracaoDeEnvio(['PROVEDORES_FALSOS_URL' => 'http://127.0.0.1:8099']), 'nivel'), true));
+
+// ---------- contato comercial do site (migração 017) ----------
+$contatoBase = ['nome' => 'Ana Lima', 'email' => 'ana@escola.test', 'mensagem' => 'Quero conhecer o sistema.', 'consentimento' => true, 'site' => ''];
+$lerContato = fn(array $mudancas) => lerContatoComercial(array_merge($contatoBase, $mudancas));
+[$contatoLido, $erroContato] = $lerContato([
+    'nome' => "  Ana \t Lima ", 'email' => ' Ana@Escola.TEST ', 'telefone' => '(11) 98888-7777',
+    'escola' => ' E.E. Helen  Keller ', 'cargo' => '', 'mensagem' => "Linha 1\r\nLinha 2\0 com tudo certo.",
+]);
+afirmar('contato: campos válidos são arrumados (espaços, e-mail em minúsculas, telefone só dígitos)', $erroContato === null
+    && $contatoLido['nome'] === 'Ana Lima' && $contatoLido['email'] === 'ana@escola.test' && $contatoLido['telefone'] === '11988887777'
+    && $contatoLido['escola'] === 'E.E. Helen Keller' && $contatoLido['cargo'] === null);
+afirmar('contato: a mensagem guarda as quebras de linha e perde os caracteres de controle', ($contatoLido['mensagem'] ?? '') === "Linha 1\nLinha 2 com tudo certo.");
+afirmar('contato: sem os opcionais, eles ficam null', ($lerContato([])[0] ?? null) !== null
+    && $lerContato([])[0]['telefone'] === null && $lerContato([])[0]['escola'] === null && $lerContato([])[0]['cargo'] === null);
+$campoDoErro = fn(array $mudancas) => $lerContato($mudancas)[2];
+afirmar('contato: nome com 1 caractere ou mais de 120 é recusado', $campoDoErro(['nome' => 'A']) === 'nome'
+    && $campoDoErro(['nome' => str_repeat('a', 121)]) === 'nome' && $campoDoErro(['nome' => str_repeat('á', 120)]) === null);
+afirmar('contato: nome que não é texto é recusado', $campoDoErro(['nome' => ['Ana']]) === 'nome' && $campoDoErro(['nome' => null]) === 'nome');
+afirmar('contato: e-mail inválido ou com mais de 150 caracteres é recusado', $campoDoErro(['email' => 'ana@']) === 'email'
+    && $campoDoErro(['email' => str_repeat('a', 140) . '@escola.test']) === 'email' && $campoDoErro(['email' => 5]) === 'email');
+afirmar('contato: telefone com 10 ou 11 dígitos passa; 9, 12 ou letras não', $campoDoErro(['telefone' => '1133334444']) === null
+    && $campoDoErro(['telefone' => '113333444']) === 'telefone' && $campoDoErro(['telefone' => '+55 11 98888-7777']) === 'telefone'
+    && $campoDoErro(['telefone' => 'sem telefone']) === 'telefone' && $campoDoErro(['telefone' => 11988887777]) === 'telefone');
+afirmar('contato: telefone vazio ou null fica de fora', $campoDoErro(['telefone' => '  ']) === null && $campoDoErro(['telefone' => null]) === null);
+afirmar('contato: escola até 150 e cargo até 80 caracteres', $campoDoErro(['escola' => str_repeat('e', 150), 'cargo' => str_repeat('c', 80)]) === null
+    && $campoDoErro(['escola' => str_repeat('e', 151)]) === 'escola' && $campoDoErro(['cargo' => str_repeat('c', 81)]) === 'cargo');
+afirmar('contato: mensagem de 10 a 2000 caracteres', $campoDoErro(['mensagem' => 'curta']) === 'mensagem'
+    && $campoDoErro(['mensagem' => str_repeat('m', 2001)]) === 'mensagem' && $campoDoErro(['mensagem' => str_repeat('m', 2000)]) === null);
+afirmar('contato: consentimento precisa ser exatamente true', $campoDoErro(['consentimento' => 'true']) === 'consentimento'
+    && $campoDoErro(['consentimento' => 1]) === 'consentimento' && $campoDoErro(['consentimento' => false]) === 'consentimento'
+    && lerContatoComercial(array_diff_key($contatoBase, ['consentimento' => 0]))[1] === MENSAGEM_CONTATO_SEM_CONSENTIMENTO);
+afirmar('contato: as mensagens de erro dizem o campo', str_contains((string) $lerContato(['nome' => ''])[1], 'nome')
+    && str_contains((string) $lerContato(['email' => 'x'])[1], 'e-mail') && str_contains((string) $lerContato(['telefone' => '1'])[1], 'Telefone')
+    && str_contains((string) $lerContato(['cargo' => str_repeat('c', 81)])[1], 'cargo') && str_contains((string) $lerContato(['mensagem' => ''])[1], 'mensagem'));
+afirmar('contato: campo "site" vazio ou ausente é de pessoa', !contatoPareceRobo(['site' => '']) && !contatoPareceRobo(['site' => '  '])
+    && !contatoPareceRobo([]) && !contatoPareceRobo(['site' => null]));
+afirmar('contato: campo "site" preenchido é robô', contatoPareceRobo(['site' => 'https://spam.example'])
+    && contatoPareceRobo(['site' => 0]) && contatoPareceRobo(['site' => false]) && contatoPareceRobo(['site' => ['x']]));
+afirmar('contato: até 4 mensagens da rede na hora e 99 no dia ainda passam', !contatoPassouDoLimite(4, 99));
+afirmar('contato: a 6ª da mesma rede na hora é recusada', contatoPassouDoLimite(5, 5));
+afirmar('contato: com 100 no dia ninguém mais envia', contatoPassouDoLimite(0, 100));
+$servidorComProxy = ['REMOTE_ADDR' => '10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '203.0.113.9, 10.1.2.3'];
+afirmar('contato: com CONFIAR_PROXY, vale o último IP do X-Forwarded-For (o que o balanceador acrescentou; o começo pode ser forjado)',
+    ipDoVisitante($servidorComProxy, true) === '10.1.2.3'
+    && ipDoVisitante(['REMOTE_ADDR' => '10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '1.2.3.4, 203.0.113.9'], true) === '203.0.113.9');
+afirmar('contato: sem CONFIAR_PROXY, o X-Forwarded-For é ignorado', ipDoVisitante($servidorComProxy, false) === '10.0.0.1');
+afirmar('contato: X-Forwarded-For inválido cai no REMOTE_ADDR', ipDoVisitante(['REMOTE_ADDR' => '10.0.0.1', 'HTTP_X_FORWARDED_FOR' => 'lixo'], true) === '10.0.0.1'
+    && ipDoVisitante(['REMOTE_ADDR' => '10.0.0.1'], true) === '10.0.0.1' && ipDoVisitante([], false) === '0.0.0.0');
+afirmar('contato: IPv6 no X-Forwarded-For também vale', ipDoVisitante(['HTTP_X_FORWARDED_FOR' => '2001:db8::1'], true) === '2001:db8::1');
+$hashContato = hashDoIpDoContato('203.0.113.9', 'segredo-de-teste');
+afirmar('contato: o hash do IP tem 64 caracteres hexadecimais e não contém o IP', preg_match('/^[0-9a-f]{64}$/', $hashContato) === 1
+    && !str_contains($hashContato, '203.0.113.9'));
+afirmar('contato: o hash depende do segredo e não é o SHA-256 puro do IP', $hashContato !== hashDoIpDoContato('203.0.113.9', 'outro-segredo')
+    && $hashContato !== hash('sha256', '203.0.113.9') && $hashContato === hashDoIpDoContato('203.0.113.9', 'segredo-de-teste'));
+afirmar('contato: o hash não é o mesmo do limite de login', $hashContato !== hash_hmac('sha256', '203.0.113.9', 'segredo-de-teste'));
+[$assuntoContato, $textoContato, $htmlContato] = mensagemDoContatoComercial(
+    ['nome' => 'Ana <b>Lima</b>', 'email' => 'ana@escola.test', 'telefone' => '11988887777', 'escola' => null, 'cargo' => 'Diretora',
+     'mensagem' => "Primeiro parágrafo.\n\nSegundo parágrafo."],
+    'https://site.test/admin?aba=contatos'
+);
+afirmar('contato: o aviso à equipe traz o nome no assunto e os dados no texto', str_contains($assuntoContato, 'Ana <b>Lima</b>')
+    && str_contains($textoContato, '(11) 98888-7777') && str_contains($textoContato, 'Escola ou instituição: não informada')
+    && str_contains($textoContato, 'Cargo: Diretora') && str_contains($textoContato, 'https://site.test/admin?aba=contatos'));
+afirmar('contato: no HTML do aviso tudo é escapado e cada parágrafo vira um <p>', !str_contains($htmlContato, '<b>Lima</b>')
+    && str_contains($htmlContato, '&lt;b&gt;') && str_contains($htmlContato, '<p>Segundo parágrafo.</p>'));
+afirmar('contato: nenhum preço ou plano no aviso', !preg_match('/R\$|plano|preço/iu', $textoContato . MENSAGEM_CONTATO_RECEBIDO));
 
 // ---------- migrações automáticas ----------
 $migracoesReais = migracoesDoDiretorio(__DIR__ . '/../database/migrations');

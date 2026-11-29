@@ -302,7 +302,8 @@ $pdo->exec("
              tb_biometria_facial, tb_aluno_responsavel, tb_responsavel, tb_falta, tb_atraso, tb_aluno,
              tb_sala, tb_sessao, tb_preferencia_coordenacao, tb_chamado_suporte, tb_coordenacao,
              tb_saida_antecipada, tb_aviso_limite, tb_calendario_escola, tb_configuracao_escola, tb_catalogo_escolas,
-             tb_verificacao_email, tb_auditoria_registro, tb_canal_envio, tb_matricula, tb_backup_nome_aluno
+             tb_verificacao_email, tb_auditoria_registro, tb_canal_envio, tb_matricula, tb_backup_nome_aluno,
+             tb_contato_comercial
              RESTART IDENTITY CASCADE
 ");
 $pdo->exec("DELETE FROM tb_escola WHERE id_escola <> 1");
@@ -1131,6 +1132,147 @@ verificar('quem abriu vê a resposta em Meus chamados', ($r['json']['dados'][0][
     && str_contains($r['json']['dados'][0]['resposta'] ?? '', 'Turmas e horários'), $r['texto']);
 $r = post('admin/responderChamado.php', ['id_chamado' => $idChamado, 'status' => 'fechado'], $t3);
 verificar('conta comum respondendo chamado: 404', $r['status'] === 404, $r['texto']);
+
+// ------------------------------------------------------------ contato comercial (migração 017)
+secao('Contato comercial do site público (sem login)');
+$mensagemContatoRecebido = 'Recebemos sua mensagem. A equipe do BioFrequência vai responder pelo e-mail informado.';
+$mensagemContatoLimite = 'Recebemos muitas mensagens agora. Tente de novo mais tarde.';
+$mensagemSemConsentimento = 'Para enviarmos uma resposta, aceite o uso dos seus dados para este contato.';
+// Cada rede é um IP no X-Forwarded-For, que a API só lê com CONFIAR_PROXY=1 (como no Render).
+verificar('CONFIAR_PROXY=1 no ambiente da API e do teste (as redes são simuladas pelo X-Forwarded-For)', getenv('CONFIAR_PROXY') === '1');
+$redeContato = fn(int $n) => "X-Forwarded-For: 198.51.100.$n";
+$hashDaRede = fn(int $n) => hash_hmac('sha256', "198.51.100.$n", hash('sha256', 'biofrequencia:contato-comercial:' . $jwtSecret));
+$contatoValido = fn(array $mudancas = []) => array_merge([
+    'nome' => 'Marta Souza', 'email' => 'marta@secretaria.test', 'telefone' => '(11) 3333-4444', 'escola' => 'E.E. Exemplo',
+    'cargo' => 'Diretora', 'mensagem' => 'Gostaria de conhecer o BioFrequência para a nossa escola.', 'consentimento' => true, 'site' => '',
+], $mudancas);
+$enviarContato = fn(array $corpo, int $rede, array $cabecalhos = []) => post('publico/contato.php', $corpo, null, [$redeContato($rede), ...$cabecalhos]);
+$contatosGravados = fn() => (int) valor("SELECT COUNT(*) FROM tb_contato_comercial");
+$avisosDeContato = fn(string $email = 'admin@escola.test') => emailsComAssunto($email, 'Novo contato pelo site');
+
+$r = $preflight('publico/contato.php', $origem);
+verificar('preflight do formulário: 204 com Allow-Origin', $r['status'] === 204 && ($r['h']['access-control-allow-origin'] ?? null) === $origem, [$r['status'], $r['h']]);
+
+$avisosAntes = count($avisosDeContato());
+$r = $enviarContato($contatoValido(['site' => 'https://spam.example']), 10, ["Origin: $origem"]);
+verificar('robô (campo "site" preenchido): 201 com a mensagem de sucesso', $r['status'] === 201 && ($r['json']['sucesso'] ?? null) === true
+    && ($r['json']['mensagem'] ?? '') === $mensagemContatoRecebido, $r['texto']);
+$r = $enviarContato(['site' => 'x', 'nome' => 'A'], 10);
+verificar('robô com campos inválidos também recebe 201 (não descobre o filtro)', $r['status'] === 201, $r['texto']);
+verificar('...e nada é gravado nem avisado à equipe', $contatosGravados() === 0 && count($avisosDeContato()) === $avisosAntes);
+
+foreach ([
+    'nome com 1 letra'          => [['nome' => 'A'], 'nome'],
+    'e-mail inválido'           => [['email' => 'marta@'], 'email'],
+    'telefone com 9 dígitos'    => [['telefone' => '123456789'], 'telefone'],
+    'escola com 151 caracteres' => [['escola' => str_repeat('e', 151)], 'escola'],
+    'cargo com 81 caracteres'   => [['cargo' => str_repeat('c', 81)], 'cargo'],
+    'mensagem curta'            => [['mensagem' => 'Oi, tudo'], 'mensagem'],
+    'mensagem com 2001'         => [['mensagem' => str_repeat('m', 2001)], 'mensagem'],
+] as $caso => [$mudancas, $campo]) {
+    $r = $enviarContato($contatoValido($mudancas), 11);
+    verificar("$caso: 422 apontando o campo", $r['status'] === 422 && ($r['json']['dados']['campo'] ?? null) === $campo
+        && is_string($r['json']['mensagem'] ?? null), $r['texto']);
+}
+$semConsentimento = $contatoValido();
+unset($semConsentimento['consentimento']);
+foreach (['sem consentimento' => $semConsentimento, 'consentimento "true" em texto' => $contatoValido(['consentimento' => 'true']),
+          'consentimento false' => $contatoValido(['consentimento' => false])] as $caso => $corpo) {
+    $r = $enviarContato($corpo, 11);
+    verificar("$caso: 422 pedindo o aceite", $r['status'] === 422 && ($r['json']['mensagem'] ?? '') === $mensagemSemConsentimento
+        && ($r['json']['dados']['campo'] ?? null) === 'consentimento', $r['texto']);
+}
+verificar('nenhuma recusa grava nada', $contatosGravados() === 0);
+
+$r = $enviarContato($contatoValido(['email' => ' Marta@Secretaria.TEST ']), 12, ["Origin: $origem"]);
+$idContato1 = (int) ($r['json']['dados']['id_contato'] ?? 0);
+verificar('mensagem válida: 201 com o id e a mensagem combinada (e CORS)', $r['status'] === 201 && $idContato1 > 0
+    && ($r['json']['mensagem'] ?? '') === $mensagemContatoRecebido && ($r['h']['access-control-allow-origin'] ?? null) === $origem, $r['texto']);
+$linhaContato = sql("SELECT * FROM tb_contato_comercial WHERE id_contato = ?", [$idContato1])[0] ?? [];
+verificar('grava os dados arrumados (e-mail em minúsculas, telefone só com dígitos), ainda não lido', ($linhaContato['telefone'] ?? '') === '1133334444'
+    && ($linhaContato['email'] ?? '') === 'marta@secretaria.test' && ($linhaContato['cargo'] ?? '') === 'Diretora'
+    && array_key_exists('lido_em', $linhaContato) && $linhaContato['lido_em'] === null, $linhaContato);
+verificar('o IP não é gravado: só o HMAC com o segredo do servidor', ($linhaContato['ip_hash'] ?? '') === $hashDaRede(12)
+    && !str_contains(json_encode($linhaContato), '198.51.100'), $linhaContato);
+$avisos = $avisosDeContato();
+$aviso = end($avisos) ?: [];
+verificar('a equipe recebe o aviso, com "responder para" o visitante e o link da lista', count($avisos) === $avisosAntes + 1
+    && ($aviso['reply_to'] ?? null) === 'marta@secretaria.test' && str_contains((string) ($aviso['texto'] ?? ''), "$siteUrl/admin?aba=contatos")
+    && str_contains((string) ($aviso['texto'] ?? ''), 'Gostaria de conhecer') && str_contains((string) ($aviso['texto'] ?? ''), '(11) 3333-4444'), $aviso);
+verificar('...em todos os e-mails de ADMIN_EMAILS', count($avisosDeContato('equipe2@escola.test')) === 1);
+
+$situacoes = [];
+for ($i = 2; $i <= 5; $i++) {
+    $situacoes[] = $enviarContato($contatoValido(['mensagem' => "Mensagem número $i da mesma rede."]), 12)['status'];
+}
+verificar('até 5 mensagens da mesma rede na hora: 201', $situacoes === [201, 201, 201, 201], $situacoes);
+$r = $enviarContato($contatoValido(), 12);
+verificar('a 6ª da mesma rede na hora: 429 com a mensagem combinada, sem gravar', $r['status'] === 429
+    && ($r['json']['mensagem'] ?? '') === $mensagemContatoLimite
+    && (int) valor("SELECT COUNT(*) FROM tb_contato_comercial WHERE ip_hash = ?", [$hashDaRede(12)]) === 5, $r['texto']);
+$r = $enviarContato($contatoValido(['nome' => 'Outra Rede']), 13);
+verificar('outra rede continua enviando', $r['status'] === 201, $r['texto']);
+sql("UPDATE tb_contato_comercial SET criado_em = criado_em - INTERVAL '61 minutes' WHERE ip_hash = ?", [$hashDaRede(12)]);
+$r = $enviarContato($contatoValido(['mensagem' => 'Voltei depois de uma hora.']), 12);
+verificar('passada a hora, a mesma rede volta a enviar', $r['status'] === 201, $r['texto']);
+
+$noDia = (int) valor("SELECT COUNT(*) FROM tb_contato_comercial WHERE criado_em > NOW() - INTERVAL '1 day'");
+sql("INSERT INTO tb_contato_comercial (nome, email, mensagem, ip_hash)
+     SELECT 'Robô ' || g, 'robo' || g || '@enchimento.test', 'Mensagem de enchimento.', md5(g::text) || md5((g + 1)::text)
+     FROM generate_series(1, ?::int) g", [100 - $noDia]);
+$r = $enviarContato($contatoValido(['nome' => 'Rede Nova']), 14);
+verificar('com 100 mensagens no dia, qualquer rede recebe 429', $r['status'] === 429 && ($r['json']['mensagem'] ?? '') === $mensagemContatoLimite, $r['texto']);
+sql("DELETE FROM tb_contato_comercial WHERE email LIKE '%@enchimento.test'");
+$r = $enviarContato($contatoValido(['nome' => 'Rede Nova']), 14);
+$idContatoMaisNovo = (int) ($r['json']['dados']['id_contato'] ?? 0);
+verificar('abaixo do limite do dia, volta a aceitar', $r['status'] === 201 && $idContatoMaisNovo > $idContato1, $r['texto']);
+
+$r = post('admin/contatos.php', [], $t1);
+verificar('lista de contatos para conta comum: 404', $r['status'] === 404, $r['texto']);
+$r = post('admin/contatos.php', []);
+verificar('lista de contatos sem login: 401', $r['status'] === 401, $r['texto']);
+$totalContatos = $contatosGravados();
+$r = post('admin/contatos.php', [], $tAdmin);
+$listaContatos = $r['json']['dados']['contatos'] ?? [];
+verificar('a equipe vê os contatos, mais novos primeiro, com o total e os novos', $r['status'] === 200
+    && ($listaContatos[0]['id_contato'] ?? 0) === $idContatoMaisNovo && ($r['json']['dados']['total_registros'] ?? 0) === $totalContatos
+    && ($r['json']['dados']['novos'] ?? 0) === $totalContatos && ($r['json']['dados']['pagina_atual'] ?? 0) === 1
+    && ($r['json']['dados']['total_paginas'] ?? 0) === 1, $r['texto']);
+verificar('cada contato traz exatamente os campos combinados', array_keys($listaContatos[0] ?? []) === [
+    'id_contato', 'nome', 'email', 'telefone', 'escola', 'cargo', 'mensagem', 'criado_em', 'lido_em', 'lido_por'], $listaContatos[0] ?? null);
+
+sql("INSERT INTO tb_contato_comercial (nome, email, mensagem, ip_hash, criado_em)
+     SELECT 'Antigo ' || g, 'antigo' || g || '@enchimento.test', 'Mensagem antiga de enchimento.', md5(g::text) || md5(g::text), NOW() - INTERVAL '3 days'
+     FROM generate_series(1, 25) g");
+$r = post('admin/contatos.php', ['pagina' => 2], $tAdmin);
+verificar('20 por página: a página 2 traz o resto', ($r['json']['dados']['total_paginas'] ?? 0) === 2
+    && count($r['json']['dados']['contatos'] ?? []) === $totalContatos + 25 - 20 && ($r['json']['dados']['pagina_atual'] ?? 0) === 2, $r['texto']);
+sql("DELETE FROM tb_contato_comercial WHERE email LIKE '%@enchimento.test'");
+
+$r = post('admin/marcarContatoLido.php', ['id_contato' => $idContato1, 'lido' => true], $t1);
+verificar('marcar como lido por conta comum: 404', $r['status'] === 404 && valor("SELECT lido_em FROM tb_contato_comercial WHERE id_contato = ?", [$idContato1]) === null, $r['texto']);
+$r = post('admin/marcarContatoLido.php', ['id_contato' => $idContato1, 'lido' => true], $tAdmin);
+$lidoEm = $r['json']['dados']['lido_em'] ?? null;
+verificar('a equipe marca como lido', $r['status'] === 200 && ($r['json']['dados']['id_contato'] ?? 0) === $idContato1 && $lidoEm !== null, $r['texto']);
+$nomeDoAdmin = valor("SELECT nome_coordenacao FROM tb_coordenacao WHERE email_coordenacao = 'admin@escola.test'");
+$r = post('admin/contatos.php', [], $tAdmin);
+$contatoLido = array_values(array_filter($r['json']['dados']['contatos'] ?? [], fn($c) => $c['id_contato'] === $idContato1))[0] ?? [];
+verificar('a lista diz quem leu (o nome da conta) e quando, e desconta dos novos', ($contatoLido['lido_por'] ?? null) === $nomeDoAdmin
+    && ($contatoLido['lido_em'] ?? null) === $lidoEm && ($r['json']['dados']['novos'] ?? 0) === $totalContatos - 1, $contatoLido);
+$r = post('admin/contatos.php', ['so_novos' => true], $tAdmin);
+verificar('só os novos: a lida sai da lista', !in_array($idContato1, array_column($r['json']['dados']['contatos'] ?? [], 'id_contato'), true)
+    && ($r['json']['dados']['total_registros'] ?? 0) === $totalContatos - 1 && ($r['json']['dados']['novos'] ?? 0) === $totalContatos - 1, $r['texto']);
+$r = post('admin/marcarContatoLido.php', ['id_contato' => $idContato1, 'lido' => true], $tAdmin);
+verificar('marcar de novo mantém quando foi lido', $r['status'] === 200 && ($r['json']['dados']['lido_em'] ?? null) === $lidoEm, $r['texto']);
+$r = post('admin/marcarContatoLido.php', ['id_contato' => $idContato1, 'lido' => false], $tAdmin);
+verificar('a equipe volta para não lido', $r['status'] === 200 && array_key_exists('lido_em', $r['json']['dados'] ?? [])
+    && $r['json']['dados']['lido_em'] === null && valor("SELECT lido_por FROM tb_contato_comercial WHERE id_contato = ?", [$idContato1]) === null, $r['texto']);
+$r = post('admin/marcarContatoLido.php', ['id_contato' => 999999, 'lido' => true], $tAdmin);
+verificar('contato que não existe: 404', $r['status'] === 404, $r['texto']);
+$r = post('admin/marcarContatoLido.php', ['id_contato' => $idContato1, 'lido' => 'sim'], $tAdmin);
+verificar('"lido" que não é true/false: 422', $r['status'] === 422, $r['texto']);
+$r = post('admin/marcarContatoLido.php', ['lido' => true], $tAdmin);
+verificar('sem o contato: 422', $r['status'] === 422, $r['texto']);
 
 // ------------------------------------------------------------ biometria e presença
 secao('Biometria facial cifrada, identificação e presença automática');
