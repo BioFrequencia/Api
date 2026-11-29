@@ -38,6 +38,9 @@ x-variaveis: &variaveis
   AGENDADOR_CHAVE: chave-do-agendador-somente-teste
   # Só nos testes: o resumo aceita o dia no corpo (ver notificacao/resumoPeriodico.php).
   AGENDADOR_ACEITA_DATA: "1"
+  # Como no Render: o IP vem do X-Forwarded-For, e os testes simulam redes
+  # diferentes por ele (limite do formulário de contato do site).
+  CONFIAR_PROXY: "1"
 
 services:
   db:
