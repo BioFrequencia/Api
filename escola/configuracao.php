@@ -49,6 +49,7 @@ try {
         $turma['id_sala'] = (int) $turma['id_sala'];
         $turma['total_alunos'] = (int) $turma['total_alunos'];
         $turma['horario'] = horarioDaTurma($turma['periodo_sala'], $turma['horario_inicio'], $turma['horario_fim']);
+        $turma['horario_definido'] = horarioDefinido($turma['periodo_sala'], $turma['horario_inicio'], $turma['horario_fim']);
         return $turma;
     }, $stmtTurmas->fetchAll(PDO::FETCH_ASSOC));
 

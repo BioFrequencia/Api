@@ -11,6 +11,9 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * Turmas da escola, com o horário de cada uma: o gravado na turma
  * (horario_inicio/horario_fim, null quando não tem) e o que vale de fato
  * ("horario"), que usa o padrão do período quando a turma não tem um.
+ * "horario_definido" false marca a turma antiga sem período nem horário
+ * (o "Indefinido", que aceita registro das 07:00 às 23:00): a tela pede à
+ * gestão que defina.
  */
 
 $idCoordenacao = autenticar();
@@ -30,6 +33,7 @@ try {
     $salas = array_map(function ($sala) {
         $sala['total_alunos'] = (int) $sala['total_alunos'];
         $sala['horario'] = horarioDaTurma($sala['periodo_sala'], $sala['horario_inicio'], $sala['horario_fim']);
+        $sala['horario_definido'] = horarioDefinido($sala['periodo_sala'], $sala['horario_inicio'], $sala['horario_fim']);
         return $sala;
     }, $select->fetchAll(PDO::FETCH_ASSOC));
 
