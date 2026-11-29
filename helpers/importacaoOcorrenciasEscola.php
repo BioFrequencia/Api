@@ -30,7 +30,6 @@ function alunosDaEscolaParaOcorrencias(PDO $conexao, int $idEscola): array {
             'periodo' => $linha['periodo_sala'],
             'inicio' => $linha['inicio'],
             'fim' => $linha['fim'],
-            'encerrada' => in_array($linha['encerrada'], [true, 't', 'true', 1, '1'], true),
         ];
     }
     return $alunos;
