@@ -2020,9 +2020,11 @@ $abasOc = [];
 $cabecalhoOc = [];
 $alunosDoModelo = [];
 $formulaNome = '';
+$instrucoesOc = '';
 try {
     $lido = \PhpOffice\PhpSpreadsheet\IOFactory::load($modeloOc);
     $abasOc = $lido->getSheetNames();
+    $instrucoesOc = implode("\n", array_column($lido->getSheetByName('Instruções')->toArray(), 0));
     $cabecalhoOc = $lido->getSheetByName('Ocorrências')->rangeToArray('A1:J1')[0];
     $formulaNome = (string) $lido->getSheetByName('Ocorrências')->getCell('B2')->getValue();
     foreach (array_slice($lido->getSheetByName('Alunos')->toArray(), 1) as $linhaDoModelo) {
@@ -2038,6 +2040,8 @@ verificar('ocorrências: o modelo tem as colunas do pedido e busca o nome pelo c
     && str_contains($formulaNome, 'VLOOKUP'), json_encode($cabecalhoOc) . ' ' . $formulaNome);
 verificar('ocorrências: a aba Alunos traz o código de cada aluno da escola, e só dela', ($alunosDoModelo[$paula] ?? '') === 'PAULA PLANILHA'
     && ($alunosDoModelo[$tina] ?? '') === 'TINA TRÊS' && !isset($alunosDoModelo[$zeca]), json_encode($alunosDoModelo));
+verificar('ocorrências: as instruções dizem que uma linha com erro bloqueia a planilha inteira',
+    str_contains($instrucoesOc, 'bloqueia a planilha inteira') && !str_contains($instrucoesOc, 'não entram'), $instrucoesOc);
 verificar('ocorrências: o modelo pede login', enviarPlanilha('registro/modeloImportacao.php', null, null)['status'] === 401);
 
 $r = enviarPlanilha('registro/previaImportacao.php', $importacao, $tImporta);
