@@ -8,7 +8,7 @@ require_once __DIR__ . '/../helpers/tempo.php';
 require_once __DIR__ . '/../Authentication/Authentication.php';
 
 /**
- * Quem já saiu da escola (concluiu ou foi transferido, migração 014), do
+ * Quem já saiu da escola (concluiu, foi transferido ou deixou a escola - migrações 014 e 016), do
  * mais recente para o mais antigo. A ficha de cada um continua aberta.
  *
  *   { busca?: "nome", pagina?: 1 } -> { alunos: [{ id_aluno, nome_aluno, turma, situacao, saiu_em }], pagina_atual, total_paginas, total_registros }

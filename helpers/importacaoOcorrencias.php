@@ -129,7 +129,9 @@ function conferirLinhaDeOcorrencia(array $valores): array {
     }
 
     $codigo = lerCodigoDoAluno($valores['codigo'] ?? null);
+    // Nome de aluno em maiúsculas (migração 016); a busca não liga para maiúsculas nem acentos.
     $nome = textoDaCelula($valores['nome'] ?? null);
+    if ($nome !== '') $nome = nomeDeAlunoPadronizado($nome);
     $turma = textoDaCelula($valores['turma'] ?? null);
     if ($codigo === false) {
         $erros[] = 'código do aluno inválido (use o número da aba Alunos do modelo)';
@@ -309,6 +311,8 @@ function montarPreviaDeOcorrencias(array $linhas, array $escola, string $agoraLo
                         . ' (se for outro aluno, cadastre pela tela de Turmas e alunos)';
                 } elseif ($chaveTurma === null) {
                     $erros[] = "a turma \"{$linha['turma']}\" não está cadastrada: cadastre a turma (com o horário) em Turmas antes de importar";
+                } elseif ($turmas[$chaveTurma]['encerrada'] ?? false) {
+                    $erros[] = "a turma \"{$turmas[$chaveTurma]['nome']}\" está encerrada: reabra-a em Escola › Turmas e horários antes de importar";
                 } else {
                     $chaveNovo = chaveDeNome($linha['nome']) . '|' . $chaveTurma;
                     $alunosNovos[$chaveNovo] ??= ['nome' => $linha['nome'], 'turma' => $chaveTurma, 'linha' => $rotulo];

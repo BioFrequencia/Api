@@ -165,6 +165,40 @@ App (celular)     --HTTPS + HMAC-------->  API (Render)
    horário das turmas (`escola/salvarTurma.php`), calendário
    (`escola/adicionarCalendario.php`), avisos
    (`escola/salvarConfiguracao.php`) e equipe.
+11. **Ciclo de vida do aluno e da turma** (migrações 014 e 016,
+   `helpers/anoLetivo.php`). Nada é apagado sozinho: o sistema sugere e a
+   gestão confirma.
+   - **Aluno:** `user/atualizarAluno.php` corrige o cadastro de um aluno
+     ativo (qualquer conta da escola); trocar a turma é um remanejamento.
+     `user/situacaoAluno.php` (gestão) tira da escola - `concluiu`,
+     `transferido` ou `abandonou` ("deixou a escola") - ou traz de volta;
+     quem sai some das listas com o histórico guardado e a biometria
+     apagada. `user/excluirAluno.php` (gestão) só exclui o cadastro feito
+     por engano, sem histórico nenhum; com histórico responde 409 com as
+     contagens.
+   - **Nome do aluno em maiúsculas**, com os acentos
+     (`nomeDeAlunoPadronizado`), em todo cadastro, edição e importação. A
+     migração 016 converteu os nomes existentes e guardou os originais em
+     `tb_backup_nome_aluno` (o comentário dela tem o comando para desfazer).
+   - **Matrículas** (`tb_matricula`): em que turma o aluno esteve em cada
+     ano letivo, de quando a quando e o resultado (aprovado, reprovado,
+     concluiu, transferido, abandonou, remanejado). Uma aberta por aluno.
+     A ficha (`user/historicoAluno.php`) mostra as matrículas e, em cada
+     registro, a turma em que ele aconteceu: um gatilho grava `id_sala` em
+     `tb_atraso`, `tb_saida_antecipada` e `tb_presenca` a cada INSERT.
+   - **Turma:** `escola/encerrarTurma.php` encerra (sem alunos ativos) ou
+     reabre; a encerrada some das listas do dia a dia
+     (`user/listarSalas.php` só traz as ativas, salvo
+     `incluir_encerradas`). `escola/excluirTurma.php` só apaga a turma
+     criada por engano, sem alunos, matrículas nem registros.
+   - **Fim do ano:** `escola/anoLetivo.php` traz as turmas ativas com uma
+     sugestão de destino (a série seguinte com a mesma letra, ou "concluiu"
+     na última série) e o lembrete (dezembro, ou janeiro/fevereiro com o
+     ano anterior aberto - também em `user/dashboard.php`, só para a
+     gestão). `escola/encerrarAnoLetivo.php` aplica tudo numa transação:
+     muda de turma, marca quem repetiu e quem saiu, fecha e abre as
+     matrículas, encerra (se pedido) as turmas que ficaram vazias e grava o
+     ano encerrado - o mesmo ano não encerra duas vezes.
 
 ## Tempo e fuso
 

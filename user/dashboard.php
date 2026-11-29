@@ -6,6 +6,7 @@ require_once __DIR__ . '/../helpers/resposta.php';
 require_once __DIR__ . '/../helpers/indicadores.php';
 require_once __DIR__ . '/../helpers/alertas.php';
 require_once __DIR__ . '/../helpers/escola.php';
+require_once __DIR__ . '/../helpers/anoLetivo.php';
 require_once __DIR__ . '/../Authentication/Authentication.php';
 
 /**
@@ -23,11 +24,14 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *   fora_do_calendario  registros antigos (anteriores à validação) num
  *                  sábado, domingo, feriado ou dia sem aula: não entram
  *                  em nenhuma conta, e o site avisa quantos são.
+ *   lembrete_ano_letivo  { ano } quando está na hora de a gestão encerrar
+ *                  o ano letivo (só para a gestão; null nos outros casos).
  *
  * As regras das porcentagens estão em helpers/indicadores.php.
  */
 $idCoordenacao = autenticar();
-$idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
+$conta = contaDaCoordenacao($conexao, $idCoordenacao);
+$idEscola = $conta['id_escola'];
 
 try {
     $config = configuracaoDaEscola($conexao, $idEscola);
@@ -94,7 +98,7 @@ try {
     $mesAnterior = $resumoPorMes[4];
 
     $turmas = [];
-    $stmtTurmas = $conexao->prepare("SELECT id_sala, nome_sala, periodo_sala FROM tb_sala WHERE id_escola = ? ORDER BY nome_sala");
+    $stmtTurmas = $conexao->prepare("SELECT id_sala, nome_sala, periodo_sala FROM tb_sala WHERE id_escola = ? AND situacao_sala = 'ativa' ORDER BY nome_sala");
     $stmtTurmas->execute([$idEscola]);
     $diasLetivosMes = diasLetivosEntre($meses[5]['inicio'], $meses[5]['fim'], $calendario);
     $atrasosMesAtual = $filtrarMes($atrasos, $meses[5]['inicio'], $meses[5]['fim']);
@@ -141,6 +145,9 @@ try {
     $stmtAvisos->execute([$idEscola, inicioDoMesUtc()]);
 
     $situacaoHoje = situacaoDoDia($hoje, $calendario);
+    $lembrete = $conta['papel'] === 'gestor'
+        ? lembreteDoAnoLetivo(anoLetivoEncerrado($conexao, $idEscola), count($alunos) > 0, agoraNaEscola())
+        : null;
 
     enviarSucesso("Dashboard carregado com sucesso.", [
         "mes"                       => $meses[5]['inicio'],
@@ -167,6 +174,7 @@ try {
         "turmas"                    => $turmas,
         "fora_do_calendario"        => $foraDoCalendario,
         "prioridade_lista"          => array_slice($alertas, 0, 5),
+        "lembrete_ano_letivo"       => $lembrete === null ? null : ["ano" => $lembrete],
     ]);
 } catch (PDOException $erro) {
     enviarErro("Erro no servidor ao carregar o dashboard.", 500, $erro);

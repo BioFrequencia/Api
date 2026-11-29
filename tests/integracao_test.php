@@ -302,7 +302,7 @@ $pdo->exec("
              tb_biometria_facial, tb_aluno_responsavel, tb_responsavel, tb_falta, tb_atraso, tb_aluno,
              tb_sala, tb_sessao, tb_preferencia_coordenacao, tb_chamado_suporte, tb_coordenacao,
              tb_saida_antecipada, tb_aviso_limite, tb_calendario_escola, tb_configuracao_escola, tb_catalogo_escolas,
-             tb_verificacao_email, tb_auditoria_registro, tb_canal_envio
+             tb_verificacao_email, tb_auditoria_registro, tb_canal_envio, tb_matricula, tb_backup_nome_aluno
              RESTART IDENTITY CASCADE
 ");
 $pdo->exec("DELETE FROM tb_escola WHERE id_escola <> 1");
@@ -486,7 +486,7 @@ verificar('7 alunos cadastrados na escola 1', count(array_filter($alunos)) === 7
 ['Ana' => $ana, 'Bruno' => $bruno, 'Carla' => $carla, 'Diego' => $diego, 'Elisa' => $elisa, 'Fabio' => $fabio, 'Gabi' => $gabi] = $alunos;
 $zeca = (int) ($novoAluno($t2, $sala2, 'Zeca Vizinho')['json']['dados']['id_aluno'] ?? 0);
 $r = post('user/filtroAluno.php', ['pagina' => 1, 'por_pagina' => 50], $t2);
-verificar('escola 2 lista só o próprio aluno', array_column($r['json']['dados']['alunos'] ?? [], 'nome_aluno') === ['Zeca Vizinho'], $r['texto']);
+verificar('escola 2 lista só o próprio aluno', array_column($r['json']['dados']['alunos'] ?? [], 'nome_aluno') === ['ZECA VIZINHO'], $r['texto']);
 $r = post('user/filtroAluno.php', ['pagina' => 1, 'por_pagina' => 50], $t1);
 verificar('escola 1 lista os próprios 7 alunos', ($r['json']['dados']['total_registros'] ?? 0) === 7, $r['texto']);
 
@@ -608,7 +608,7 @@ $r = $addResp($t1, $diego, $cpfA, '(11) 99999-0002');
 verificar('mesmo CPF para outro aluno da escola: 409 com o id para vincular', $r['status'] === 409 && ($r['json']['dados']['id_responsavel'] ?? null) === $respA, $r['texto']);
 $r = post('responsavel/buscarResponsavelPorCpf.php', ['cpf_responsavel' => $cpfA], $t1);
 verificar('buscar por CPF na própria escola: encontra, com os alunos que já acompanha', ($r['json']['dados']['id_responsavel'] ?? null) === $respA
-    && array_column($r['json']['dados']['alunos'] ?? [], 'nome_aluno') === ['Carla Teste'], $r['texto']);
+    && array_column($r['json']['dados']['alunos'] ?? [], 'nome_aluno') === ['CARLA TESTE'], $r['texto']);
 $r = post('responsavel/vincularResponsavel.php', ['id_aluno' => $diego, 'id_responsavel' => $respA, 'parentesco' => 'Mãe'], $t1);
 verificar('vincular o mesmo responsável a outro aluno (irmãos): 200', $r['status'] === 200
     && valor("SELECT parentesco FROM tb_aluno_responsavel WHERE id_aluno = ? AND id_responsavel = ?", [$diego, $respA]) === 'Mãe', $r['texto']);
@@ -665,10 +665,10 @@ $respE = (int) ($addResp($t1, $carla, gerarCpf(5), '(11) 97777-0055', 'Feminino'
 $r = $saida($carla, "$d1 10:30", $t1, ['motivo_saida' => 'Dentista', 'retirado_por' => 'Tia Rosa']);
 verificar('saída com os avisos ligados: a resposta diz o que saiu', $r['status'] === 200
     && ($r['json']['dados']['avisos']['registro']['enviados'] ?? null) === 2 && ($r['json']['dados']['avisos']['registro']['na_fila'] ?? null) === 0, $r['texto']);
-$enviosCarla = array_values(array_filter(enviosWhatsapp('5511999990001'), fn($e) => str_contains((string) ($e['texto'] ?? ''), 'Carla Teste')));
+$enviosCarla = array_values(array_filter(enviosWhatsapp('5511999990001'), fn($e) => str_contains((string) ($e['texto'] ?? ''), 'CARLA TESTE')));
 verificar('o provedor recebeu a mensagem com data, hora e quem buscou', count($enviosCarla) === 1
     && str_contains($enviosCarla[0]['texto'], '10:30') && str_contains($enviosCarla[0]['texto'], 'Tia Rosa'), $enviosCarla);
-$emailsResp = array_values(array_filter(emailsPara('resp.e@exemplo.test'), fn($m) => str_contains((string) ($m['texto'] ?? ''), 'Carla Teste')));
+$emailsResp = array_values(array_filter(emailsPara('resp.e@exemplo.test'), fn($m) => str_contains((string) ($m['texto'] ?? ''), 'CARLA TESTE')));
 verificar('o provedor de e-mail recebeu o aviso, com quem buscou', count($emailsResp) === 1
     && str_contains((string) $emailsResp[0]['texto'], 'Tia Rosa'), $emailsResp);
 verificar('WhatsApp e e-mail registrados como "Enviado"',
@@ -733,7 +733,7 @@ verificar('alerta de entradas atrasadas com ocorrências, dias de aula e taxa', 
     && ($alertaDiego['prioridade'] ?? '') === 'alta' && ($alertaDiego['ocorrencias'] ?? 0) === 5 && ($alertaDiego['taxa'] ?? 0) >= 40
     && str_contains($alertaDiego['motivo'] ?? '', '5 entradas atrasadas'), $alertaDiego);
 verificar('nível 4 gravado para o Diego (alto há mais de 7 dias)', (int) valor("SELECT nivel FROM tb_alerta_nivel WHERE id_aluno = ?", [$diego]) === 4);
-$enviosDiego = array_values(array_filter(enviosWhatsapp('5511999990001'), fn($e) => str_contains((string) ($e['texto'] ?? ''), 'Diego Teste')));
+$enviosDiego = array_values(array_filter(enviosWhatsapp('5511999990001'), fn($e) => str_contains((string) ($e['texto'] ?? ''), 'DIEGO TESTE')));
 verificar('o provedor recebeu exatamente 1 aviso para a família do Diego', count($enviosDiego) === 1, $enviosDiego);
 verificar('o aviso fala em entradas atrasadas e dias de aula (não em faltas)', str_contains($enviosDiego[0]['texto'] ?? '', 'entradas atrasadas em')
     && str_contains($enviosDiego[0]['texto'] ?? '', 'dias de aula') && !str_contains($enviosDiego[0]['texto'] ?? '', 'falta'), $enviosDiego);
@@ -962,7 +962,7 @@ $tina = (int) ($novoAluno($t3, $sala3, 'Tina Três')['json']['dados']['id_aluno'
 $nico = (int) ($novoAluno($t3, $sala3n, 'Nico Noite')['json']['dados']['id_aluno'] ?? 0);
 $ivo = (int) ($novoAluno($t3, $sala3i, 'Ivo Integral')['json']['dados']['id_aluno'] ?? 0);
 $r = post('user/filtroAluno.php', ['pagina' => 1, 'por_pagina' => 50], $t3);
-verificar('escola nova lista só os próprios alunos', array_column($r['json']['dados']['alunos'] ?? [], 'nome_aluno') === ['Ivo Integral', 'Nico Noite', 'Tina Três'], $r['texto']);
+verificar('escola nova lista só os próprios alunos', array_column($r['json']['dados']['alunos'] ?? [], 'nome_aluno') === ['IVO INTEGRAL', 'NICO NOITE', 'TINA TRÊS'], $r['texto']);
 
 $r = $atraso($nico, "$d1 22:30", $t3);
 $esperadoUtc = (new DateTimeImmutable("$d1 22:30", $fuso))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
@@ -1040,10 +1040,10 @@ $addResp($t3, $tina, gerarCpf(7), '(11) 97777-0001', 'Feminino');
 $r = $atraso($tina, "$d3 08:00", $t3);
 verificar('3ª entrada atrasada passa do limite: o aviso sai na hora', ($r['json']['dados']['avisos']['limite']['atrasos']['enviados'] ?? 0) === 1, $r['texto']);
 $enviosTina = enviosWhatsapp('5511977770001');
-verificar('o provedor recebeu o aviso de limite da Tina', count(array_filter($enviosTina, fn($e) => str_contains((string) ($e['texto'] ?? ''), 'Tina Três')
+verificar('o provedor recebeu o aviso de limite da Tina', count(array_filter($enviosTina, fn($e) => str_contains((string) ($e['texto'] ?? ''), 'TINA TRÊS')
     && str_contains((string) ($e['texto'] ?? ''), 'Pedimos que converse'))) === 1, $enviosTina);
 verificar('escola que não mexeu na configuração: o aviso daquela entrada atrasada também sai (ligado por padrão)',
-    count(array_filter($enviosTina, fn($e) => str_contains((string) ($e['texto'] ?? ''), 'registramos a entrada atrasada de Tina Três'))) === 1, $enviosTina);
+    count(array_filter($enviosTina, fn($e) => str_contains((string) ($e['texto'] ?? ''), 'registramos a entrada atrasada de TINA TRÊS'))) === 1, $enviosTina);
 $r = $saida($tina, "$d3 10:00", $t3);
 verificar('o registro seguinte, dentro do intervalo, não repete o aviso', ($r['json']['dados']['avisos']['limite']['atrasos']['ja_avisado'] ?? null) === true, $r['texto']);
 
@@ -1180,7 +1180,7 @@ verificar('vetores gravados cifrados (AES-GCM), sem os números em texto', str_s
 post('biometria/consentimento.php', ['id_aluno' => $bruno, 'nome_responsavel' => 'Pai do Bruno'], $t1);
 $r = $cadastrarFacial($bruno, [$variacao($rostoAna, 9)], $t1);
 verificar('rosto que já é de outro aluno: 409 dizendo com quem parece (evita vincular à pessoa errada)', $r['status'] === 409
-    && ($r['json']['dados']['id_aluno_parecido'] ?? 0) === $ana && str_contains($r['json']['mensagem'] ?? '', 'Ana Teste'), $r['texto']);
+    && ($r['json']['dados']['id_aluno_parecido'] ?? 0) === $ana && str_contains($r['json']['mensagem'] ?? '', 'ANA TESTE'), $r['texto']);
 $r = $cadastrarFacial($bruno, [$variacao($rostoBruno, 4), $variacao($rostoBruno, 5)], $t1);
 verificar('cadastrar o rosto do Bruno: 200', $r['status'] === 200, $r['texto']);
 
@@ -1235,7 +1235,7 @@ verificar('lista do app: biometria, consentimento e presença de hoje de cada al
     && ($porAluno[$ana]['tem_facial'] ?? null) === true && ($porAluno[$ana]['consentimento_responsavel'] ?? '') === 'Mãe da Ana'
     && ($porAluno[$ana]['presenca_hoje'] ?? null) !== null && ($porAluno[$diego]['tem_facial'] ?? null) === false, $r['texto']);
 $r = post('biometria/alunos.php', [], $t2);
-verificar('lista do app só com os alunos da própria escola', array_column($r['json']['dados'] ?? [], 'nome_aluno') === ['Zeca Vizinho'], $r['texto']);
+verificar('lista do app só com os alunos da própria escola', array_column($r['json']['dados'] ?? [], 'nome_aluno') === ['ZECA VIZINHO'], $r['texto']);
 $r = post('biometria/verificarBiometriaFacial.php', ['id_aluno' => $ana, 'embedding' => $variacao($rostoAna, 12)], $t1);
 verificar('verificação 1:1 com o rosto da própria aluna: confere', ($r['json']['dados']['correspondeu'] ?? null) === true, $r['texto']);
 $r = post('biometria/verificarBiometriaFacial.php', ['id_aluno' => $ana, 'embedding' => $rostoBruno], $t1);
@@ -1728,7 +1728,7 @@ verificar('importação: prévia dos alunos', $situacoes[0] === '2:novo' && $sit
 verificar('importação: turma de outra escola não serve', str_contains(implode(' ', $previa['alunos'][5]['erros'] ?? []), 'não existe na escola'), json_encode($previa['alunos'][5] ?? null));
 verificar('importação: irmãos com o mesmo CPF: um responsável novo, vinculado aos dois', ($previa['alunos'][0]['responsavel']['situacao'] ?? '') === 'novo'
     && ($previa['alunos'][1]['responsavel']['situacao'] ?? '') === 'mesmo' && ($previa['resumo']['responsaveis_novos'] ?? 0) === 1);
-verificar('importação: a prévia não grava nada', (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno LIKE '% Planilha'") === 0
+verificar('importação: a prévia não grava nada', (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno ILIKE '% Planilha'") === 0
     && (int) valor("SELECT COUNT(*) FROM tb_sala WHERE nome_sala IN ('4º A', '4º B')") === 0);
 $hash = $previa['arquivo']['hash'] ?? '';
 
@@ -1737,7 +1737,7 @@ verificar('importação: confirmar com outro arquivo que não o da prévia: 409'
 $r = enviarPlanilha('importacao/confirmar.php', $importacao, $tImporta, ['hash' => $hash]);
 verificar('importação: com linha com erro, a confirmação recusa e nada entra (422)', $r['status'] === 422
     && str_contains((string) ($r['json']['mensagem'] ?? ''), 'nada foi importado')
-    && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno LIKE '% Planilha'") === 0
+    && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno ILIKE '% Planilha'") === 0
     && (int) valor("SELECT COUNT(*) FROM tb_sala WHERE nome_sala IN ('4º A', '4º B')") === 0, $r['texto']);
 // A mesma planilha, corrigida: 4º B com o horário, sem a 4º C, sem a turma de outra escola e com a data certa.
 $importacaoCorrigida = planilhaDeTeste([
@@ -1765,7 +1765,7 @@ verificar('importação: confirmada - 2 turmas, 4 alunos, 1 responsável com 2 v
 verificar('importação: turma nova com o horário da planilha, na escola de quem importou', (string) valor(
     "SELECT horario_inicio || '-' || horario_fim || '-' || periodo_sala || '-' || id_escola FROM tb_sala WHERE nome_sala = '4º A'") === "07:10:00-12:30:00-Matutino-{$idHelen}");
 verificar('importação: aluno na turma nova, com a data de nascimento certa (número do Excel)', (string) valor(
-    "SELECT s.nome_sala || ' ' || a.dta_nasc_aluno || ' ' || a.genero_aluno FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala WHERE a.nome_aluno = 'Paula Planilha'") === '4º A 2014-01-01 Feminino');
+    "SELECT s.nome_sala || ' ' || a.dta_nasc_aluno || ' ' || a.genero_aluno FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala WHERE a.nome_aluno = 'PAULA PLANILHA'") === '4º A 2014-01-01 Feminino');
 verificar('importação: o responsável dos irmãos é um só, com e-mail e canal da primeira linha', (string) valor(
     "SELECT COUNT(*) || ' ' || MIN(r.email_responsavel) || ' ' || MIN(r.canal_preferido) FROM tb_aluno_responsavel ar
      JOIN tb_responsavel r ON r.id_responsavel = ar.id_responsavel WHERE r.cpf_responsavel = '52998224725'") === '2 rosa@familia.test ambos');
@@ -1776,7 +1776,7 @@ verificar('importação: a mesma planilha de novo: tudo o que entrou agora apare
     && ($r['json']['dados']['resumo']['alunos_existentes'] ?? 0) >= 3, $r['texto']);
 $r = enviarPlanilha('importacao/confirmar.php', $importacaoCorrigida, $tImporta, ['hash' => $r['json']['dados']['arquivo']['hash'] ?? '']);
 verificar('importação: confirmar de novo não duplica nada (422, nada novo)', $r['status'] === 422
-    && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno = 'Paula Planilha'") === 1, $r['texto']);
+    && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno = 'PAULA PLANILHA'") === 1, $r['texto']);
 
 // .csv do Excel brasileiro: ponto e vírgula, uma aba só (reconhecida pelo cabeçalho).
 $csv = tempnam(sys_get_temp_dir(), 'csv') . '.csv';
@@ -1822,7 +1822,7 @@ verificar('importação só com nome e turma: confirmada (1 turma, 2 alunos)', $
 verificar('importação só com nome e turma: alunos sem data e gênero, turma com o horário da planilha', (string) valor(
     "SELECT s.periodo_sala || ' ' || s.horario_inicio || ' ' || COALESCE(a.dta_nasc_aluno::text, 'sem-data') || ' ' || a.genero_aluno
      FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala
-     WHERE a.nome_aluno = 'Lia Sem Data' AND s.id_escola = {$idHelen}") === 'Matutino 07:00:00 sem-data Indefinido');
+     WHERE a.nome_aluno = 'LIA SEM DATA' AND s.id_escola = {$idHelen}") === 'Matutino 07:00:00 sem-data Indefinido');
 $r = enviarPlanilha('importacao/previa.php', $soNomes, $tImporta);
 verificar('importação só com nome e turma: de novo, nada duplica', $r['status'] === 200
     && ($r['json']['dados']['resumo']['alunos_novos'] ?? -1) === 0 && ($r['json']['dados']['resumo']['alunos_existentes'] ?? 0) === 2
@@ -1832,7 +1832,7 @@ $r = enviarPlanilha('importacao/previa.php', $completaLia, $tImporta);
 $r = enviarPlanilha('importacao/confirmar.php', $completaLia, $tImporta, ['hash' => $r['json']['dados']['arquivo']['hash'] ?? '']);
 verificar('importação só com nome e turma: depois a data e o gênero completam o mesmo aluno', $r['status'] === 201
     && ($r['json']['dados']['alunos_completados'] ?? 0) === 1 && (string) valor(
-    "SELECT COUNT(*) || ' ' || MIN(dta_nasc_aluno)::text || ' ' || MIN(genero_aluno) FROM tb_aluno WHERE nome_aluno = 'Lia Sem Data'") === '1 2014-04-03 Feminino', $r['texto']);
+    "SELECT COUNT(*) || ' ' || MIN(dta_nasc_aluno)::text || ' ' || MIN(genero_aluno) FROM tb_aluno WHERE nome_aluno = 'LIA SEM DATA'") === '1 2014-04-03 Feminino', $r['texto']);
 
 // Outra escola não enxerga as turmas nem os alunos importados na Helen.
 $tOutra = post('user/selectCoord.php', ['email' => 'coord2@escola.test', 'senha' => 'Senha@123'])['json']['dados']['token'] ?? '';
@@ -1848,8 +1848,8 @@ secao('Importação de entradas e saídas registradas sem internet');
 // e Vera (4º B, tarde). Antes daqui a gestão zerou a tolerância e marcou
 // o último sábado como aula extra: a tolerância volta a 10 minutos e o
 // sábado sem aula é o da semana anterior.
-$paula = (int) valor("SELECT id_aluno FROM tb_aluno WHERE nome_aluno = 'Paula Planilha'");
-$pedro = (int) valor("SELECT id_aluno FROM tb_aluno WHERE nome_aluno = 'Pedro Planilha'");
+$paula = (int) valor("SELECT id_aluno FROM tb_aluno WHERE nome_aluno = 'PAULA PLANILHA'");
+$pedro = (int) valor("SELECT id_aluno FROM tb_aluno WHERE nome_aluno = 'PEDRO PLANILHA'");
 $sabadoSemAula = (new DateTimeImmutable($sabado, $fuso))->modify('-7 days')->format('Y-m-d');
 $br = fn(string $data) => (new DateTimeImmutable($data))->format('d/m/Y');
 $r = post('escola/salvarConfiguracao.php', ['tolerancia_minutos' => 10, 'aviso_automatico' => true, 'aviso_cada_registro' => true], $tImporta);
@@ -1879,8 +1879,8 @@ verificar('ocorrências: o modelo é um .xlsx com Instruções, Ocorrências e A
     && str_contains($r['tipo'], 'spreadsheetml') && $abasOc === ['Instruções', 'Ocorrências', 'Alunos'], $r['status'] . ' ' . json_encode($abasOc));
 verificar('ocorrências: o modelo tem as colunas do pedido e busca o nome pelo código', $cabecalhoOc === $cabecalhoDeOcorrencias
     && str_contains($formulaNome, 'VLOOKUP'), json_encode($cabecalhoOc) . ' ' . $formulaNome);
-verificar('ocorrências: a aba Alunos traz o código de cada aluno da escola, e só dela', ($alunosDoModelo[$paula] ?? '') === 'Paula Planilha'
-    && ($alunosDoModelo[$tina] ?? '') === 'Tina Três' && !isset($alunosDoModelo[$zeca]), json_encode($alunosDoModelo));
+verificar('ocorrências: a aba Alunos traz o código de cada aluno da escola, e só dela', ($alunosDoModelo[$paula] ?? '') === 'PAULA PLANILHA'
+    && ($alunosDoModelo[$tina] ?? '') === 'TINA TRÊS' && !isset($alunosDoModelo[$zeca]), json_encode($alunosDoModelo));
 verificar('ocorrências: o modelo pede login', enviarPlanilha('registro/modeloImportacao.php', null, null)['status'] === 401);
 
 $r = enviarPlanilha('registro/previaImportacao.php', $importacao, $tImporta);
@@ -1916,7 +1916,7 @@ $errosOc = array_map(fn($l) => implode(' | ', $l['erros']), array_column($previa
 verificar('ocorrências: os erros dizem o motivo (outra escola, sábado, tolerância, repetida)', str_contains($errosOc[5] ?? '', "código {$zeca}")
     && str_contains($errosOc[6] ?? '', 'sábado') && str_contains($errosOc[7] ?? '', 'tolerância') && str_contains($errosOc[8] ?? '', 'linha 2'), json_encode($errosOc));
 verificar('ocorrências: data e hora guardadas pelo Excel são lidas', ($previaOc['linhas'][0]['data'] ?? '') === $d1
-    && ($previaOc['linhas'][0]['hora'] ?? '') === '07:30' && ($previaOc['linhas'][0]['aluno'] ?? '') === 'Paula Planilha', json_encode($previaOc['linhas'][0] ?? null));
+    && ($previaOc['linhas'][0]['hora'] ?? '') === '07:30' && ($previaOc['linhas'][0]['aluno'] ?? '') === 'PAULA PLANILHA', json_encode($previaOc['linhas'][0] ?? null));
 verificar('ocorrências: resumo da prévia', ($previaOc['resumo'] ?? []) === [
     'novas' => 4, 'existentes' => 1, 'com_erro' => 4, 'atrasos_novos' => 3, 'saidas_novas' => 1,
     'alunos_novos' => 0, 'turmas_novas' => 0, 'ja_cadastrados' => 0,
@@ -1960,11 +1960,11 @@ verificar('ocorrências: entrada atrasada gravada como lançamento da coordenaç
 verificar('ocorrências: saída antecipada com quem buscou', (string) valor(
     "SELECT retirado_por || '|' || motivo_saida || '|' || justificado_saida FROM tb_saida_antecipada WHERE id_aluno = ?", [$pedro]) === 'Rosa (mãe)|Consulta|false');
 $r = post('registro/listar.php', ['data' => $d1], $tImporta);
-verificar('ocorrências: os registros importados aparecem nos registros do dia', $r['status'] === 200 && str_contains($r['texto'], 'Paula Planilha'), $r['texto']);
+verificar('ocorrências: os registros importados aparecem nos registros do dia', $r['status'] === 200 && str_contains($r['texto'], 'PAULA PLANILHA'), $r['texto']);
 verificar('ocorrências: nenhum aviso por registro importado, mesmo com o aviso a cada registro ligado',
     count(emailsComAssunto('rosa@familia.test', 'Entrada atrasada')) + count(emailsComAssunto('rosa@familia.test', 'Saída antecipada')) === $emailsRegistroAntes);
 verificar('ocorrências: o aviso de limite continua (Paula com 3 entradas atrasadas em poucos dias)',
-    ($r2 = count(emailsComAssunto('rosa@familia.test', 'Entradas e saídas - Paula Planilha'))) === 1, $r2);
+    ($r2 = count(emailsComAssunto('rosa@familia.test', 'Entradas e saídas - PAULA PLANILHA'))) === 1, $r2);
 
 $r = enviarPlanilha('registro/confirmarImportacao.php', $ocorrenciasCorrigidas, $tImporta, ['hash' => $previaCorrigida['arquivo']['hash'] ?? '']);
 verificar('ocorrências: confirmar de novo não duplica nada (422, nada novo)', $r['status'] === 422
@@ -2013,7 +2013,7 @@ verificar('cadastro pela planilha: turma que a escola não tem é erro (não é 
     && count($linhasComErro) === 3 && str_contains(implode(' ', array_merge(...array_column($linhasComErro, 'erros'))), 'não está cadastrada'), $r['texto']);
 $r = enviarPlanilha('registro/confirmarImportacao.php', $cadastroComErros, $tImporta, ['hash' => $r['json']['dados']['arquivo']['hash'] ?? '']);
 verificar('cadastro pela planilha: ...e a confirmação recusa sem cadastrar ninguém (422)', $r['status'] === 422
-    && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno IN ('Nina Nova', 'Otto Novo')") === 0
+    && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno IN ('NINA NOVA', 'OTTO NOVO')") === 0
     && (int) valor("SELECT COUNT(*) FROM tb_sala WHERE nome_sala = '9º Z'") === 0, $r['texto']);
 $cadastroPelaPlanilha = planilhaDeTeste([
     'Ocorrências' => [
@@ -2032,7 +2032,7 @@ $resumoCad = $r['json']['dados']['resumo'] ?? [];
 verificar('cadastro pela planilha: prévia com 2 alunos novos e 1 entrada atrasada', $r['status'] === 200
     && ($resumoCad['alunos_novos'] ?? 0) === 2 && ($resumoCad['turmas_novas'] ?? -1) === 0 && ($resumoCad['novas'] ?? 0) === 1
     && ($resumoCad['ja_cadastrados'] ?? 0) === 1 && ($resumoCad['com_erro'] ?? -1) === 0 && ($r['json']['dados']['pode_importar'] ?? null) === true, $r['texto']);
-verificar('cadastro pela planilha: a prévia não grava nada', (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno IN ('Nina Nova', 'Otto Novo')") === 0);
+verificar('cadastro pela planilha: a prévia não grava nada', (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno IN ('NINA NOVA', 'OTTO NOVO')") === 0);
 $r = enviarPlanilha('registro/confirmarImportacao.php', $cadastroPelaPlanilha, $tImporta, ['hash' => $r['json']['dados']['arquivo']['hash'] ?? '']);
 verificar('cadastro pela planilha: confirmada - 2 alunos cadastrados e a entrada atrasada do novo', $r['status'] === 201
     && ($r['json']['dados']['alunos_criados'] ?? 0) === 2 && ($r['json']['dados']['turmas_criadas'] ?? -1) === 0
@@ -2040,14 +2040,14 @@ verificar('cadastro pela planilha: confirmada - 2 alunos cadastrados e a entrada
     && ($r['json']['mensagem'] ?? '') === 'Importação concluída: 1 entrada atrasada registrada; 2 alunos cadastrados.', $r['texto']);
 verificar('cadastro pela planilha: Nina na 4º A da escola, sem data de nascimento e com gênero indefinido', (string) valor(
     "SELECT s.nome_sala || '|' || s.id_escola || '|' || COALESCE(a.dta_nasc_aluno::text, 'sem data') || '|' || a.genero_aluno
-     FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala WHERE a.nome_aluno = 'Nina Nova'") === "4º A|{$idHelen}|sem data|Indefinido");
+     FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala WHERE a.nome_aluno = 'NINA NOVA'") === "4º A|{$idHelen}|sem data|Indefinido");
 verificar('cadastro pela planilha: Otto na 4º B (vespertino), com a entrada atrasada', (string) valor(
     "SELECT s.nome_sala || '|' || s.periodo_sala || '|' || (SELECT COUNT(*) FROM tb_atraso t WHERE t.id_aluno = a.id_aluno)
-     FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala WHERE a.nome_aluno = 'Otto Novo'") === '4º B|Vespertino|1');
+     FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala WHERE a.nome_aluno = 'OTTO NOVO'") === '4º B|Vespertino|1');
 $r = enviarPlanilha('registro/previaImportacao.php', $cadastroPelaPlanilha, $tImporta);
 verificar('cadastro pela planilha: a mesma planilha de novo não cadastra de novo', $r['status'] === 200
     && ($r['json']['dados']['resumo']['alunos_novos'] ?? -1) === 0 && ($r['json']['dados']['resumo']['existentes'] ?? 0) === 1
-    && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno = 'Nina Nova'") === 1, $r['texto']);
+    && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno = 'NINA NOVA'") === 1, $r['texto']);
 
 // Depois, a planilha de Turmas e alunos completa a Nina (não cria outra).
 $completaNina = planilhaDeTeste(['Alunos' => [
@@ -2060,7 +2060,7 @@ verificar('turmas e alunos: a Nina, cadastrada sem data, aparece para completar'
 $r = enviarPlanilha('importacao/confirmar.php', $completaNina, $tImporta, ['hash' => $r['json']['dados']['arquivo']['hash'] ?? '']);
 verificar('turmas e alunos: completada (data e gênero), sem criar outra Nina', $r['status'] === 201
     && ($r['json']['dados']['alunos_completados'] ?? 0) === 1
-    && (string) valor("SELECT COUNT(*) || '|' || MAX(dta_nasc_aluno)::text || '|' || MAX(genero_aluno) FROM tb_aluno WHERE nome_aluno = 'Nina Nova'") === '1|2013-02-10|Feminino', $r['texto']);
+    && (string) valor("SELECT COUNT(*) || '|' || MAX(dta_nasc_aluno)::text || '|' || MAX(genero_aluno) FROM tb_aluno WHERE nome_aluno = 'NINA NOVA'") === '1|2013-02-10|Feminino', $r['texto']);
 post('escola/salvarConfiguracao.php', ['aviso_cada_registro' => false], $tImporta);
 
 // ------------------------------------------------------------ avisos por tipo e mensagens da coordenação
@@ -2106,7 +2106,7 @@ $mensagemManual = ['id_aluno' => $carla, 'mensagem' => 'Olá, {responsavel}. Men
 $r = post('notificacao/previa.php', $mensagemManual, $t1);
 $previaManual = $r['json']['dados']['envios'] ?? [];
 verificar('prévia: a mensagem montada para cada responsável, sem enviar nada', $r['status'] === 200 && count($previaManual) === 2
-    && str_contains($previaManual[0]['mensagem'] ?? '', 'sobre Carla Teste (1A)') && ($previaManual[1]['como'] ?? '') === 'automatico'
+    && str_contains($previaManual[0]['mensagem'] ?? '', 'sobre CARLA TESTE (1A)') && ($previaManual[1]['como'] ?? '') === 'automatico'
     && (int) valor("SELECT count(*) FROM tb_notificacao WHERE tipo_aviso = 'manual'") === 0, $r['texto']);
 verificar('prévia sem texto: 422', post('notificacao/previa.php', ['mensagem' => '  '] + $mensagemManual, $t1)['status'] === 422);
 verificar('prévia para o responsável de outro aluno: 422', post('notificacao/previa.php',
@@ -2122,7 +2122,7 @@ verificar('o WhatsApp e o e-mail saíram uma vez cada', count(enviosWhatsapp('55
     && count(emailsPara('resp.e@exemplo.test')) === $emailsAntes + 1);
 $ultimoEmail = array_values(emailsPara('resp.e@exemplo.test'))[$emailsAntes] ?? [];
 $idEmailManual = (int) valor("SELECT id_notificacao FROM tb_notificacao WHERE chave_envio = ? AND canal = 'email'", [$chave]);
-verificar('o e-mail leva assunto e a chave de idempotência da mensagem', str_contains((string) ($ultimoEmail['assunto'] ?? ''), 'mensagem sobre Carla Teste')
+verificar('o e-mail leva assunto e a chave de idempotência da mensagem', str_contains((string) ($ultimoEmail['assunto'] ?? ''), 'mensagem sobre CARLA TESTE')
     && ($ultimoEmail['chave'] ?? '') === "biofrequencia-notificacao-$idEmailManual", $ultimoEmail);
 $linhaManual = sql("SELECT id_coordenacao, tipo_aviso, status_notificacao, criado_em IS NOT NULL AS tem_data FROM tb_notificacao WHERE chave_envio = ? AND canal = 'whatsapp'", [$chave])[0] ?? [];
 verificar('histórico: quem enviou, quando, o tipo e a situação', (int) ($linhaManual['id_coordenacao'] ?? 0) === $idCoord1
@@ -2172,7 +2172,7 @@ $emailsAntes = count(emailsPara('resp.e@exemplo.test'));
 $r = post('notificacao/reenviar.php', ['id_notificacao' => $idAntigoEmail], $t1);
 $emailAntigo = array_values(emailsPara('resp.e@exemplo.test'))[$emailsAntes] ?? [];
 verificar('tentar de novo um e-mail antigo, sem assunto: sai com assunto e fica "enviada"', $r['status'] === 200
-    && ($r['json']['dados']['status'] ?? '') === 'enviada' && ($emailAntigo['assunto'] ?? '') === 'Aviso da escola - Carla Teste'
+    && ($r['json']['dados']['status'] ?? '') === 'enviada' && ($emailAntigo['assunto'] ?? '') === 'Aviso da escola - CARLA TESTE'
     && ($emailAntigo['texto'] ?? '') === 'Aviso antigo por e-mail.', $emailAntigo ?: $r['texto']);
 verificar('outra escola enviando para aluno daqui: 404', post('notificacao/enviar.php', $mensagemManual + ['chave' => 'outra-' . bin2hex(random_bytes(8))], $t2)['status'] === 404);
 
@@ -2547,7 +2547,7 @@ verificar('resumo numa terça: nenhuma escola no dia', $r['status'] === 200 && (
 $r = $resumo($chaveAgendador, ['data' => $segunda]);
 verificar('resumo na segunda: manda para quem teve registro na semana', $r['status'] === 200
     && ($r['json']['dados']['alunos'] ?? 0) >= 1 && ($r['json']['dados']['enviados'] ?? 0) >= 1, $r['texto']);
-$resumoCarla = array_values(array_filter(emailsPara('resp.e@exemplo.test'), fn($m) => str_contains((string) ($m['texto'] ?? ''), 'resumo de Carla Teste')));
+$resumoCarla = array_values(array_filter(emailsPara('resp.e@exemplo.test'), fn($m) => str_contains((string) ($m['texto'] ?? ''), 'resumo de CARLA TESTE')));
 verificar('o e-mail do resumo chega à responsável, com a contagem da semana', count($resumoCarla) === 1
     && str_contains((string) $resumoCarla[0]['texto'], 'entrada'), $resumoCarla);
 verificar('o resumo fica nas notificações como "resumo"',
@@ -2665,6 +2665,160 @@ verificar('sem o canal próprio, o e-mail volta a sair pelo remetente do sistema
     && str_contains((string) ($saiuSistema['from'] ?? ''), 'nao-responda@biofrequencia.test'), $saiuSistema);
 $r = post('admin/diagnosticoEnvio.php', [], $tokenNovo($idAdmin));
 verificar('diagnóstico (equipe): quantas escolas têm canal próprio', ($r['json']['dados']['canais_das_escolas']['whatsapp']['escolas'] ?? -1) === 1, $r['texto']);
+
+// ------------------------------------------------------------ ciclo de vida (migração 016)
+// No fim do arquivo de propósito: encerra o ano letivo da escola Helen Keller.
+secao('Ciclo de vida: cadastro, matrículas, turmas encerradas e nomes em maiúsculas');
+require_once $raizDoCodigo . '/helpers/validacao.php';
+foreach (["  joão  da conceição ", "maria d'ávila", "ângela müller", "çeliño ýago\tpérez"] as $nomeAmostra) {
+    $noBanco = valor("SELECT upper(translate(btrim(regexp_replace(?::text, '\\s+', ' ', 'g')),
+        'áàâãäåéèêëíìîïóòôõöúùûüçñýÿ', 'ÁÀÂÃÄÅÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑÝŸ'))", [$nomeAmostra]);
+    verificar("nome em maiúsculas: o banco (migração 016) e a API dão o mesmo resultado para \"$nomeAmostra\"",
+        $noBanco === nomeDeAlunoPadronizado($nomeAmostra), [$noBanco, nomeDeAlunoPadronizado($nomeAmostra)]);
+}
+verificar('o gatilho da turma do registro existe nas três tabelas', (int) valor("
+    SELECT COUNT(*) FROM pg_trigger WHERE tgname IN ('tg_atraso_turma', 'tg_saida_turma', 'tg_presenca_turma') AND NOT tgisinternal") === 3);
+
+$turmaCiclo = fn(string $nome) => (int) (post('user/addSala.php', ['nome_sala' => $nome, 'periodo_sala' => 'Matutino',
+    'horario_inicio' => '07:00', 'horario_fim' => '12:20'], $t3)['json']['dados']['id_sala'] ?? 0);
+[$sala6c, $sala7c, $sala9c] = [$turmaCiclo('6º C'), $turmaCiclo('7º C'), $turmaCiclo('9º C')];
+verificar('turmas do ciclo criadas', min($sala6c, $sala7c, $sala9c) > 0);
+$r = $novoAluno($t3, $sala6c, '  ana  ciclo ');
+$ana = (int) ($r['json']['dados']['id_aluno'] ?? 0);
+verificar('aluno novo fica com o nome em maiúsculas (resposta e banco)', in_array($r['status'], [200, 201], true)
+    && ($r['json']['dados']['nome_aluno'] ?? '') === 'ANA CICLO'
+    && valor("SELECT nome_aluno FROM tb_aluno WHERE id_aluno = ?", [$ana]) === 'ANA CICLO', $r['texto']);
+verificar('o aluno novo ganha a matrícula aberta na turma', valor("
+    SELECT id_sala || '|' || (fim IS NULL) FROM tb_matricula WHERE id_aluno = ?", [$ana]) === "$sala6c|true");
+$alunoCiclo = fn(int $sala, string $nome) => (int) ($novoAluno($t3, $sala, $nome)['json']['dados']['id_aluno'] ?? 0);
+[$beto, $caio, $duda, $eva, $fabio, $gil] = [
+    $alunoCiclo($sala6c, 'Beto Repete'), $alunoCiclo($sala9c, 'Caio Formando'), $alunoCiclo($sala6c, 'Duda Abandona'),
+    $alunoCiclo($sala7c, 'Eva Remanejada'), $alunoCiclo($sala6c, 'Fábio Engano'), $alunoCiclo($sala6c, 'Gil Com Histórico'),
+];
+verificar('alunos do ciclo criados', min($beto, $caio, $duda, $eva, $fabio, $gil) > 0);
+
+// Edição do cadastro (qualquer conta da escola).
+$r = post('user/atualizarAluno.php', ['id_aluno' => $ana, 'nome_aluno' => 'ana maria ciclo', 'genero_aluno' => 'Indefinido',
+    'dta_nasc_aluno' => null], $t4);
+verificar('a coordenação corrige o cadastro: nome em maiúsculas, gênero e sem data', $r['status'] === 200
+    && ($r['json']['dados']['nome_aluno'] ?? '') === 'ANA MARIA CICLO' && array_key_exists('dta_nasc_aluno', $r['json']['dados'] ?? [])
+    && $r['json']['dados']['dta_nasc_aluno'] === null
+    && valor("SELECT nome_aluno || '|' || genero_aluno FROM tb_aluno WHERE id_aluno = ?", [$ana]) === 'ANA MARIA CICLO|Indefinido', $r['texto']);
+$r = post('user/historicoAluno.php', ['id_aluno' => $ana], $t4);
+verificar('a ficha traz o nascimento e o gênero (para o formulário de edição)', $r['status'] === 200
+    && array_key_exists('dta_nasc_aluno', $r['json']['dados']['aluno'] ?? []) && $r['json']['dados']['aluno']['dta_nasc_aluno'] === null
+    && ($r['json']['dados']['aluno']['genero_aluno'] ?? '') === 'Indefinido', $r['texto']);
+verificar('gênero estranho: 422', post('user/atualizarAluno.php', ['id_aluno' => $ana, 'genero_aluno' => 'X'], $t4)['status'] === 422);
+verificar('aluno de outra escola: 404', post('user/atualizarAluno.php', ['id_aluno' => $ana, 'nome_aluno' => 'x'], $t1)['status'] === 404);
+verificar('turma de outra escola: 422', post('user/atualizarAluno.php', ['id_aluno' => $ana, 'id_sala' => $sala1], $t4)['status'] === 422);
+$r = $atraso($eva, "$d1 07:40", $t3);
+verificar('entrada atrasada da Eva no 7º C', in_array($r['status'], [200, 201], true), $r['texto']);
+verificar('o registro guarda a turma em que aconteceu (gatilho)', (int) valor("SELECT id_sala FROM tb_atraso WHERE id_aluno = ?", [$eva]) === $sala7c);
+$r = post('user/atualizarAluno.php', ['id_aluno' => $eva, 'id_sala' => $sala6c], $t4);
+verificar('remanejamento: a Eva vai para o 6º C', $r['status'] === 200 && ($r['json']['dados']['nome_sala'] ?? '') === '6º C', $r['texto']);
+verificar('remanejamento: a matrícula do 7º C fecha "remanejado" e outra abre no 6º C', valor("
+    SELECT string_agg(id_sala || ':' || COALESCE(resultado, 'aberta'), ',' ORDER BY id_matricula) FROM tb_matricula WHERE id_aluno = ?", [$eva])
+    === "$sala7c:remanejado,$sala6c:aberta");
+$r = post('user/historicoAluno.php', ['id_aluno' => $eva, 'data_inicio' => $d1, 'data_fim' => $d1], $t3);
+verificar('a ficha mostra a turma do registro (7º C) e as matrículas', $r['status'] === 200
+    && ($r['json']['dados']['atrasos'][0]['nome_sala'] ?? '') === '7º C'
+    && array_column($r['json']['dados']['matriculas'] ?? [], 'resultado') === [null, 'remanejado'], $r['texto']);
+
+// Excluir cadastro feito por engano (só a gestão, só sem histórico).
+$r = $atraso($gil, "$d1 07:50", $t3);
+verificar('o Gil tem uma entrada atrasada', in_array($r['status'], [200, 201], true), $r['texto']);
+verificar('a coordenação não exclui cadastro: 403', post('user/excluirAluno.php', ['id_aluno' => $fabio], $t4)['status'] === 403);
+$r = post('user/excluirAluno.php', ['id_aluno' => $gil], $t3);
+verificar('com histórico: 409, com as contagens, e nada é apagado', $r['status'] === 409
+    && ($r['json']['dados']['historico']['atrasos'] ?? 0) === 1 && str_contains((string) ($r['json']['mensagem'] ?? ''), 'Retirar da escola')
+    && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE id_aluno = ?", [$gil]) === 1, $r['texto']);
+$r = post('user/excluirAluno.php', ['id_aluno' => $fabio], $t3);
+verificar('sem histórico: o cadastro sai (com a matrícula)', $r['status'] === 200
+    && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE id_aluno = ?", [$fabio]) === 0
+    && (int) valor("SELECT COUNT(*) FROM tb_matricula WHERE id_aluno = ?", [$fabio]) === 0, $r['texto']);
+verificar('excluir aluno de outra escola: 404', post('user/excluirAluno.php', ['id_aluno' => $gil], $tGestao1)['status'] === 404);
+
+// Deixou a escola (abandono).
+$r = post('user/situacaoAluno.php', ['id_aluno' => $duda, 'situacao' => 'abandonou'], $t3);
+verificar('"deixou a escola": a Duda sai, com a matrícula fechada "abandonou"', $r['status'] === 200
+    && valor("SELECT situacao_aluno FROM tb_aluno WHERE id_aluno = ?", [$duda]) === 'abandonou'
+    && valor("SELECT resultado FROM tb_matricula WHERE id_aluno = ? ORDER BY id_matricula DESC LIMIT 1", [$duda]) === 'abandonou', $r['texto']);
+$r = post('user/exAlunos.php', ['busca' => 'duda'], $t3);
+verificar('a lista de quem saiu mostra "abandonou"', array_column($r['json']['dados']['alunos'] ?? [], 'situacao') === ['abandonou'], $r['texto']);
+verificar('editar quem saiu: 409', post('user/atualizarAluno.php', ['id_aluno' => $duda, 'nome_aluno' => 'Outra'], $t3)['status'] === 409);
+
+// Turmas: encerrar, reabrir e excluir.
+$salaVazia = $turmaCiclo('Turma Vazia');
+$r = post('escola/encerrarTurma.php', ['id_sala' => $salaVazia], $t4);
+verificar('a coordenação não encerra turma: 403', $r['status'] === 403, $r['texto']);
+$r = post('escola/encerrarTurma.php', ['id_sala' => $sala6c], $t3);
+verificar('turma com alunos ativos não encerra: 409 com quantos', $r['status'] === 409 && ($r['json']['dados']['alunos_ativos'] ?? 0) === 4, $r['texto']);
+$r = post('escola/encerrarTurma.php', ['id_sala' => $salaVazia], $t3);
+verificar('a gestão encerra a turma vazia', $r['status'] === 200 && ($r['json']['dados']['situacao_sala'] ?? '') === 'encerrada', $r['texto']);
+$ativas = array_column(post('user/listarSalas.php', [], $t3)['json']['dados'] ?? [], 'situacao_sala', 'id_sala');
+$todas = array_column(post('user/listarSalas.php', ['incluir_encerradas' => true], $t3)['json']['dados'] ?? [], 'situacao_sala', 'id_sala');
+verificar('a lista de turmas só traz as ativas; com incluir_encerradas, também a encerrada',
+    !isset($ativas[$salaVazia]) && ($ativas[$sala6c] ?? '') === 'ativa' && ($todas[$salaVazia] ?? '') === 'encerrada');
+$r = $novoAluno($t3, $salaVazia, 'Ninguém Entra');
+verificar('aluno novo em turma encerrada: 409', $r['status'] === 409 && str_contains((string) ($r['json']['mensagem'] ?? ''), 'encerrada'), $r['texto']);
+verificar('mudar aluno para turma encerrada: 409', post('user/atualizarAluno.php', ['id_aluno' => $ana, 'id_sala' => $salaVazia], $t3)['status'] === 409);
+$r = post('user/addSala.php', ['nome_sala' => 'turma vazia', 'periodo_sala' => 'Matutino', 'horario_inicio' => '07:00', 'horario_fim' => '12:20'], $t3);
+verificar('turma nova com o nome de uma encerrada: 409, reabra', $r['status'] === 409 && str_contains((string) ($r['json']['mensagem'] ?? ''), 'reabra'), $r['texto']);
+verificar('encerrar de novo: 409', post('escola/encerrarTurma.php', ['id_sala' => $salaVazia], $t3)['status'] === 409);
+verificar('encerrar turma de outra escola: 404', post('escola/encerrarTurma.php', ['id_sala' => $sala8], $t3)['status'] === 404);
+$r = post('escola/encerrarTurma.php', ['id_sala' => $salaVazia, 'reabrir' => true], $t3);
+verificar('a gestão reabre a turma', $r['status'] === 200 && valor("SELECT situacao_sala FROM tb_sala WHERE id_sala = ?", [$salaVazia]) === 'ativa', $r['texto']);
+$r = post('escola/excluirTurma.php', ['id_sala' => $sala6c], $t3);
+verificar('excluir turma com histórico: 409, encerre', $r['status'] === 409 && str_contains((string) ($r['json']['mensagem'] ?? ''), 'encerre'), $r['texto']);
+$r = post('escola/excluirTurma.php', ['id_sala' => $salaVazia], $t3);
+verificar('excluir a turma criada por engano', $r['status'] === 200 && (int) valor("SELECT COUNT(*) FROM tb_sala WHERE id_sala = ?", [$salaVazia]) === 0, $r['texto']);
+verificar('excluir turma de outra escola: 404', post('escola/excluirTurma.php', ['id_sala' => $sala8], $t3)['status'] === 404);
+
+// Fim do ano: sugestão, repetente, formando, turma que fica vazia e ano que não encerra duas vezes.
+$r = post('escola/anoLetivo.php', [], $t3);
+$telaAno = array_column($r['json']['dados']['turmas'] ?? [], null, 'id_sala');
+verificar('a tela do fim do ano sugere 6º C -> 7º C e 9º C conclui', $r['status'] === 200
+    && ($telaAno[$sala6c]['sugestao']['destino'] ?? null) === $sala7c && ($telaAno[$sala9c]['sugestao']['destino'] ?? null) === 'concluiu'
+    && is_int($r['json']['dados']['ano_novo'] ?? null) && array_key_exists('lembrete', $r['json']['dados'] ?? []), $r['texto']);
+$anoNovoHelen = (int) ($r['json']['dados']['ano_novo'] ?? 0);
+$r = post('escola/encerrarAnoLetivo.php', [
+    'turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c], ['id_sala' => $sala9c, 'destino' => 'concluiu']],
+    'excecoes' => [['id_aluno' => $beto, 'destino' => 'manter', 'resultado' => 'reprovado']],
+    'encerrar_turmas_vazias' => true,
+], $t3);
+verificar('encerrar o ano: o 6º C sobe, o Beto repete, o Caio conclui e o 9º C (vazio) é encerrado', $r['status'] === 200
+    && ($r['json']['dados']['reprovados'] ?? null) === 1 && ($r['json']['dados']['sairam'] ?? null) === 1
+    && ($r['json']['dados']['turmas_encerradas'] ?? null) === 1 && ($r['json']['dados']['movidos'] ?? 0) >= 3, $r['texto']);
+verificar('no banco: Ana, Eva e Gil no 7º C; Beto no 6º C; Caio concluiu; 9º C encerrada',
+    (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE id_aluno IN (?, ?, ?) AND id_sala = ?", [$ana, $eva, $gil, $sala7c]) === 3
+    && (int) valor("SELECT id_sala FROM tb_aluno WHERE id_aluno = ?", [$beto]) === $sala6c
+    && valor("SELECT situacao_aluno FROM tb_aluno WHERE id_aluno = ?", [$caio]) === 'concluiu'
+    && valor("SELECT situacao_sala FROM tb_sala WHERE id_sala = ?", [$sala9c]) === 'encerrada');
+verificar('matrículas: Beto "reprovado" e de novo no 6º C no ano novo; Ana "aprovado" e no 7º C', valor("
+    SELECT string_agg(id_sala || ':' || ano_letivo || ':' || COALESCE(resultado, 'aberta'), ',' ORDER BY id_matricula) FROM tb_matricula WHERE id_aluno = ?", [$beto])
+    === $sala6c . ':' . ($anoNovoHelen - 1) . ":reprovado,$sala6c:$anoNovoHelen:aberta"
+    && valor("SELECT id_sala || ':' || ano_letivo FROM tb_matricula WHERE id_aluno = ? AND fim IS NULL", [$ana]) === "$sala7c:$anoNovoHelen"
+    && valor("SELECT resultado FROM tb_matricula WHERE id_aluno = ? AND fim IS NOT NULL ORDER BY id_matricula DESC LIMIT 1", [$ana]) === 'aprovado'
+    && valor("SELECT resultado FROM tb_matricula WHERE id_aluno = ?", [$caio]) === 'concluiu');
+verificar('a escola guarda o ano encerrado', (int) valor("SELECT ano_letivo_encerrado FROM tb_configuracao_escola WHERE id_escola = ?", [$idHelen]) === $anoNovoHelen - 1);
+$r = post('escola/encerrarAnoLetivo.php', ['ano_novo' => $anoNovoHelen, 'turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c]]], $t3);
+verificar('o mesmo ano não encerra duas vezes: 409 (ninguém sobe duas séries)', $r['status'] === 409
+    && (int) valor("SELECT id_sala FROM tb_aluno WHERE id_aluno = ?", [$beto]) === $sala6c, $r['texto']);
+verificar('ano novo fora do intervalo: 422', post('escola/encerrarAnoLetivo.php', ['ano_novo' => 1999,
+    'turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c]]], $t3)['status'] === 422);
+$r = post('escola/anoLetivo.php', [], $t3);
+verificar('a tela do fim do ano não traz a turma encerrada e conta as encerradas', $r['status'] === 200
+    && !in_array($sala9c, array_column($r['json']['dados']['turmas'] ?? [], 'id_sala'), true)
+    && ($r['json']['dados']['encerradas'] ?? 0) >= 1 && ($r['json']['dados']['ano_letivo_encerrado'] ?? null) === $anoNovoHelen - 1, $r['texto']);
+$r = post('user/situacaoAluno.php', ['id_aluno' => $caio, 'situacao' => 'ativo'], $t3);
+verificar('trazer de volta aluno de turma encerrada: 409, reabra a turma', $r['status'] === 409
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'reabra'), $r['texto']);
+$r = post('user/dashboard.php', [], $t4);
+verificar('o painel da coordenação não tem lembrete do ano letivo', $r['status'] === 200
+    && array_key_exists('lembrete_ano_letivo', $r['json']['dados'] ?? []) && $r['json']['dados']['lembrete_ano_letivo'] === null, $r['texto']);
+$r = post('user/dashboard.php', [], $t3);
+verificar('o painel não lista a turma encerrada', $r['status'] === 200
+    && !in_array($sala9c, array_map('intval', array_column($r['json']['dados']['turmas'] ?? [], 'id_sala')), true), $r['texto']);
 
 // ------------------------------------------------------------ resultado
 $passaram = $total - count($falhas);

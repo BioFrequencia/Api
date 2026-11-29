@@ -293,7 +293,9 @@ function conferirLinhaDeTurma(array $valores): array {
 function conferirLinhaDeAluno(array $valores): array {
     $erros = [];
     $avisos = [];
+    // Nome de aluno em maiúsculas (migração 016): a prévia mostra como vai ficar.
     $nome = textoDaCelula($valores['nome'] ?? null);
+    if ($nome !== '') $nome = nomeDeAlunoPadronizado($nome);
     if ($nome === '') {
         $erros[] = 'falta o nome do aluno';
     } elseif (mb_strlen($nome) > 150) {
@@ -371,7 +373,7 @@ function conferirLinhaDeAluno(array $valores): array {
  *
  *   $abas: ['turmas' => [[numeroDaLinha, valoresPorChave], ...], 'alunos' => [...]]
  *   $escola: [
- *     'turmas'       => [chaveDeNome => ['id_sala' => int, 'nome_sala' => string]],
+ *     'turmas'       => [chaveDeNome => ['id_sala' => int, 'nome_sala' => string, 'encerrada' => bool]],
  *     'alunos'       => [chaveDeNome . '|' . nascimento => true],
  *     'incompletos'  => [chaveDeNome . '|' . chaveCompactaDeTurma => id_aluno]  (sem data de nascimento)
  *     'por_turma'    => [chaveDeNome . '|' . chaveCompactaDeTurma => true]  (todos os alunos, para a linha sem data)
@@ -414,6 +416,9 @@ function montarPreviaDaImportacao(array $abas, array $escola): array {
             // em Escola > Turmas e horários, não pela planilha. Por isso a
             // linha dela não precisa do período nem do horário.
             $linha['erros'] = [];
+            if ($escola['turmas'][$daEscola]['encerrada'] ?? false) {
+                $linha['erros'][] = "a turma \"{$escola['turmas'][$daEscola]['nome_sala']}\" está encerrada: reabra-a em Escola › Turmas e horários antes de importar";
+            }
         }
         if ($linha['erros'] !== []) {
             $linha['situacao'] = 'erro';
@@ -448,6 +453,9 @@ function montarPreviaDaImportacao(array $abas, array $escola): array {
             $compactaDaLinha = chaveCompactaDeTurma($linha['turma']);
             if ($daEscola !== null) {
                 $linha['turma'] = $escola['turmas'][$daEscola]['nome_sala'];
+                if ($escola['turmas'][$daEscola]['encerrada'] ?? false) {
+                    $linha['erros'][] = "a turma \"{$linha['turma']}\" está encerrada: reabra-a em Escola › Turmas e horários antes de importar";
+                }
             } elseif (isset($turmasDoArquivo[$compactaDaLinha])) {
                 $turmaDaAba = $turmas[$turmasDoArquivo[$compactaDaLinha]];
                 $linha['turma'] = $turmaDaAba['nome'];

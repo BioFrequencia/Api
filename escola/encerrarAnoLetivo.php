@@ -11,17 +11,26 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * A gestão encerra o ano letivo (ver helpers/anoLetivo.php).
  *
  *   {
- *     turmas:   [{ id_sala, destino: "manter" | "concluiu" | "transferido" | id_sala }],
- *     excecoes: [{ id_aluno, destino: ... }]   (opcional: quem repete, quem foi transferido)
+ *     ano_novo?: 2027,             (padrão: o seguinte ao ano a encerrar, ver escola/anoLetivo.php)
+ *     turmas:   [{ id_sala, destino: "manter" | "concluiu" | "transferido" | "abandonou" | id_sala }],
+ *     excecoes: [{ id_aluno, destino: ..., resultado?: "aprovado" | "reprovado" }]   (opcional)
+ *     encerrar_turmas_vazias?: false   (true: encerra as turmas que tinham alunos e ficaram sem nenhum)
  *   }
- *   -> { movidos, sairam, biometrias_apagadas }
+ *   -> { movidos, sairam, reprovados, biometrias_apagadas, turmas_encerradas, ano_novo }
  *
- * Quem sai não é apagado: some das listas e do app, com o histórico
- * guardado; a biometria dele é apagada. Dá para trazer alguém de volta
- * na ficha do aluno (user/situacaoAluno.php).
+ * Os destinos são turmas ATIVAS da escola. Quem sai não é apagado: some
+ * das listas e do app, com o histórico guardado; a biometria dele é
+ * apagada. Quem continua ganha a matrícula do ano novo. O mesmo ano não
+ * pode ser encerrado duas vezes (409). Dá para trazer alguém de volta na
+ * ficha do aluno (user/situacaoAluno.php).
+ *
+ * encerrar_turmas_vazias é false por padrão: a turma da série inicial
+ * (6º A, 1ª série A) fica vazia depois de promover todo mundo, mas recebe
+ * os alunos novos do ano que vem.
  */
 $idCoordenacao = autenticar();
 $conta = exigirGestor($conexao, $idCoordenacao);
+$idEscola = $conta['id_escola'];
 
 $dados = json_decode(file_get_contents("php://input"), true) ?? [];
 $turmasPedidas = is_array($dados['turmas'] ?? null) ? $dados['turmas'] : null;
@@ -29,12 +38,25 @@ $excecoes = is_array($dados['excecoes'] ?? []) ? ($dados['excecoes'] ?? []) : nu
 if ($turmasPedidas === null || $excecoes === null) {
     enviarErro("Informe o que acontece com cada turma.", 400);
 }
+$encerrarVazias = ($dados['encerrar_turmas_vazias'] ?? false) === true;
 
 try {
-    $turmas = turmasComAlunosAtivos($conexao, $conta['id_escola']);
+    $turmas = turmasComAlunosAtivos($conexao, $idEscola);
+    $anoEncerrado = anoLetivoEncerrado($conexao, $idEscola);
 } catch (PDOException $erro) {
     enviarErro("Erro no servidor ao carregar as turmas.", 500, $erro);
 }
+
+$agora = agoraNaEscola();
+$anoAtual = (int) $agora->format('Y');
+$anoNovo = $dados['ano_novo'] ?? anoParaEncerrar($anoEncerrado, $agora) + 1;
+if (!is_int($anoNovo) || $anoNovo < $anoAtual || $anoNovo > $anoAtual + 1) {
+    enviarErro("Ano letivo novo inválido: use $anoAtual ou " . ($anoAtual + 1) . ".", 422);
+}
+if ($anoEncerrado !== null && $anoEncerrado >= $anoNovo - 1) {
+    enviarErro("O ano letivo de " . ($anoNovo - 1) . " já foi encerrado. Para corrigir um aluno, use a ficha dele.", 409);
+}
+
 $alunosPorTurma = array_map(fn($turma) => array_column($turma['alunos'], 'id_aluno'), $turmas);
 [$plano, $erro] = planoDoEncerramento($alunosPorTurma, $turmasPedidas, $excecoes);
 if ($erro !== null) {
@@ -42,7 +64,9 @@ if ($erro !== null) {
 }
 
 try {
-    $resultado = aplicarEncerramento($conexao, $plano);
+    $resultado = aplicarEncerramento($conexao, $idEscola, $plano, $alunosPorTurma, $anoNovo, (int) $idCoordenacao, $encerrarVazias);
+} catch (AnoLetivoJaEncerrado $ja) {
+    enviarErro("O ano letivo de {$ja->anoEncerrado} já foi encerrado. Para corrigir um aluno, use a ficha dele.", 409);
 } catch (PDOException $erro) {
     enviarErro("Erro no servidor ao encerrar o ano letivo. Nada foi alterado.", 500, $erro);
 }
@@ -50,7 +74,15 @@ $partes = [];
 if ($resultado['movidos'] > 0) {
     $partes[] = $resultado['movidos'] . ($resultado['movidos'] === 1 ? ' aluno mudou de turma' : ' alunos mudaram de turma');
 }
+if ($resultado['reprovados'] > 0) {
+    $partes[] = $resultado['reprovados'] . ($resultado['reprovados'] === 1 ? ' repetiu o ano' : ' repetiram o ano');
+}
 if ($resultado['sairam'] > 0) {
     $partes[] = $resultado['sairam'] . ($resultado['sairam'] === 1 ? ' saiu da escola' : ' saíram da escola');
 }
-enviarSucesso("Ano letivo encerrado: " . implode(' e ', $partes) . ".", $resultado);
+if ($resultado['turmas_encerradas'] > 0) {
+    $partes[] = $resultado['turmas_encerradas'] . ($resultado['turmas_encerradas'] === 1 ? ' turma encerrada' : ' turmas encerradas');
+}
+$ultima = array_pop($partes);
+$resumo = empty($partes) ? $ultima : implode(', ', $partes) . ' e ' . $ultima;
+enviarSucesso("Ano letivo de " . ($anoNovo - 1) . " encerrado: $resumo.", $resultado + ['ano_novo' => $anoNovo]);

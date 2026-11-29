@@ -88,6 +88,13 @@ sobe - o Render mantém a versão anterior no ar. Ou seja: **o merge na
 automáticas (sem `BEGIN`/`COMMIT`, idempotentes, sem `CONCURRENTLY`) em
 `helpers/migracoes.php`; os testes unitários conferem cada arquivo.
 
+> **Migração 016 (ciclo de vida):** além das tabelas e colunas novas, ela
+> **converte para maiúsculas o nome de todos os alunos** (pedido da
+> escola), guardando cada nome original em `tb_backup_nome_aluno`. Para
+> desfazer: `UPDATE tb_aluno a SET nome_aluno = b.nome_original FROM
+> tb_backup_nome_aluno b WHERE b.id_aluno = a.id_aluno;`. Ver
+> `docs/ARQUITETURA.md`, item 11.
+
 Alternativamente, os arquivos individuais em `database/migrations/`
 (`001_schema_base.sql` reproduz o schema original de produção, com as
 mesmas restrições CHECK/UNIQUE - não precisa rodar lá; `002`, `003`,

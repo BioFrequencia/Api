@@ -816,7 +816,7 @@ afirmar('ocorrências: situação de cada linha', $situacoesOc === [
     10 => 'erro', 11 => 'erro', 12 => 'erro', 13 => 'nova', 14 => 'erro', 15 => 'erro',
 ], $situacoesOc);
 afirmar('ocorrências: os erros dizem o motivo', str_contains($errosOc[3], 'a linha 2 já tem entrada atrasada')
-    && str_contains($errosOc[5], 'código 99') && str_contains($errosOc[6], 'é de Bruno Lima, não de Ana Souza')
+    && str_contains($errosOc[5], 'código 99') && str_contains($errosOc[6], 'é de Bruno Lima, não de ANA SOUZA')
     && str_contains($errosOc[7], 'mais de um aluno') && str_contains($errosOc[9], 'sábado') && str_contains($errosOc[10], 'tolerância')
     && str_contains($errosOc[11], 'futuro') && str_contains($errosOc[12], 'é da turma 1º A, não da 2º B')
     && str_contains($errosOc[14], 'das 13:30 às 18:00') && str_contains($errosOc[15], 'feriado'), $errosOc);
@@ -1124,9 +1124,76 @@ $turmasAno = [10 => [1, 2, 3], 20 => [4, 5], 30 => [6]];
 afirmar('ano letivo: 1º->2º e 2º->3º ao mesmo tempo, quem repete fica e o 3º conclui',
     $erroAno === null
     && $planoAno['mover'] === [1 => 20, 3 => 20, 4 => 30]
-    && $planoAno['sair'] === [5 => 'transferido', 6 => 'concluiu']);
+    && $planoAno['sair'] === [5 => 'transferido', 6 => 'concluiu']
+    && $planoAno['reprovados'] === []);
 afirmar('ano letivo: turma sem escolha fica como está', planoDoEncerramento($turmasAno, [['id_sala' => 30, 'destino' => 'concluiu']], [])[0]
-    === ['mover' => [], 'sair' => [6 => 'concluiu']]);
+    === ['mover' => [], 'sair' => [6 => 'concluiu'], 'reprovados' => []]);
+[$planoRepete] = planoDoEncerramento($turmasAno, [['id_sala' => 10, 'destino' => 20], ['id_sala' => 20, 'destino' => 'abandonou']],
+    [['id_aluno' => 2, 'destino' => 'manter', 'resultado' => 'reprovado'], ['id_aluno' => 3, 'destino' => 20, 'resultado' => 'reprovado']]);
+afirmar('ano letivo: quem repetiu fica (ou vai para a turma escolhida) marcado como reprovado; "deixou a escola" é uma saída',
+    $planoRepete['mover'] === [1 => 20, 3 => 20] && $planoRepete['reprovados'] === [2, 3]
+    && $planoRepete['sair'] === [4 => 'abandonou', 5 => 'abandonou']);
+afirmar('ano letivo: só um "repetiu o ano" já é o que mudar',
+    planoDoEncerramento($turmasAno, [], [['id_aluno' => 6, 'destino' => 'manter', 'resultado' => 'reprovado']])[0]
+    === ['mover' => [], 'sair' => [], 'reprovados' => [6]]);
+afirmar('ano letivo: quem sai da escola não "repete o ano"',
+    planoDoEncerramento($turmasAno, [], [['id_aluno' => 6, 'destino' => 'transferido', 'resultado' => 'reprovado']])[1] !== null);
+afirmar('ano letivo: resultado desconhecido é recusado',
+    planoDoEncerramento($turmasAno, [], [['id_aluno' => 6, 'destino' => 'manter', 'resultado' => 'expulso']])[1] !== null);
+afirmar('ano letivo: destino só entre as turmas que podem receber (as ativas)',
+    planoDoEncerramento($turmasAno, [['id_sala' => 10, 'destino' => 40]], [], [10, 20, 30])[1] !== null
+    && planoDoEncerramento([10 => [1]], [['id_sala' => 10, 'destino' => 40]], [], [10, 40])[0]['mover'] === [1 => 40]);
+
+$agoraDez = new DateTimeImmutable('2026-12-10 10:00', new DateTimeZone('America/Sao_Paulo'));
+$agoraJan = new DateTimeImmutable('2027-01-15 10:00', new DateTimeZone('America/Sao_Paulo'));
+$agoraMar = new DateTimeImmutable('2027-03-15 10:00', new DateTimeZone('America/Sao_Paulo'));
+afirmar('ano letivo vigente: o do calendário, ou o seguinte ao último encerrado',
+    anoLetivoVigente(null, $agoraDez) === 2026 && anoLetivoVigente(2026, $agoraDez) === 2027 && anoLetivoVigente(2025, $agoraJan) === 2027);
+afirmar('ano a encerrar: o corrente; em jan/fev, o anterior se ainda aberto',
+    anoParaEncerrar(null, $agoraDez) === 2026 && anoParaEncerrar(null, $agoraJan) === 2026
+    && anoParaEncerrar(2026, $agoraJan) === 2027 && anoParaEncerrar(null, $agoraMar) === 2027);
+afirmar('lembrete do ano letivo: dezembro ou começo do ano com o anterior aberto, só com alunos ativos',
+    lembreteDoAnoLetivo(null, true, $agoraDez) === 2026 && lembreteDoAnoLetivo(2026, true, $agoraDez) === null
+    && lembreteDoAnoLetivo(2025, true, $agoraJan) === 2026 && lembreteDoAnoLetivo(2026, true, $agoraJan) === null
+    && lembreteDoAnoLetivo(null, true, $agoraMar) === null && lembreteDoAnoLetivo(null, false, $agoraDez) === null);
+
+afirmar('série da turma: os jeitos de escrever das escolas',
+    serieDaTurma('6º ano C') === ['serie' => 6, 'letra' => 'C', 'nivel' => 'EF']
+    && serieDaTurma('1ª série A') === ['serie' => 1, 'letra' => 'A', 'nivel' => 'EM']
+    && serieDaTurma('3ª Série EM A') === ['serie' => 3, 'letra' => 'A', 'nivel' => 'EM']
+    && serieDaTurma('1º A') === ['serie' => 1, 'letra' => 'A', 'nivel' => 'EF']
+    && serieDaTurma('1ª A') === ['serie' => 1, 'letra' => 'A', 'nivel' => 'EM']
+    && serieDaTurma('1A') === ['serie' => 1, 'letra' => 'A', 'nivel' => null]
+    && serieDaTurma('9 A') === ['serie' => 9, 'letra' => 'A', 'nivel' => null]
+    && serieDaTurma('1º ano B') === ['serie' => 1, 'letra' => 'B', 'nivel' => 'EF']
+    && serieDaTurma('2ª Série') === ['serie' => 2, 'letra' => null, 'nivel' => 'EM']);
+afirmar('série da turma: nome sem série é null', serieDaTurma('Sala Azul') === null && serieDaTurma('EJA Termo 1') === null
+    && serieDaTurma('10º A') === null);
+$turmasDaEscolaSugestao = [
+    ['id_sala' => 1, 'nome_sala' => '6º A'], ['id_sala' => 2, 'nome_sala' => '7º A'], ['id_sala' => 3, 'nome_sala' => '9º A'],
+    ['id_sala' => 4, 'nome_sala' => '1ª Série A'], ['id_sala' => 5, 'nome_sala' => '2ª Série A'], ['id_sala' => 6, 'nome_sala' => '3ª Série A'],
+    ['id_sala' => 7, 'nome_sala' => '8º B'], ['id_sala' => 8, 'nome_sala' => 'Sala Azul'],
+];
+$sugestao = fn(string $nome) => sugestaoDeDestino(['id_sala' => 0, 'nome_sala' => $nome], $turmasDaEscolaSugestao)['destino'];
+afirmar('sugestão: próxima série com a mesma letra e do mesmo nível',
+    $sugestao('6º A') === 2 && $sugestao('1ª Série A') === 5 && $sugestao('2ª Série A') === 6);
+afirmar('sugestão: última série do nível conclui (9º ano, 3ª série)', $sugestao('9º A') === 'concluiu' && $sugestao('3ª Série A') === 'concluiu');
+afirmar('sugestão: sem a turma seguinte, ou sem série no nome, a gestão escolhe',
+    $sugestao('7º A') === null && $sugestao('8º B') === null && $sugestao('Sala Azul') === null
+    && str_contains(sugestaoDeDestino(['id_sala' => 8, 'nome_sala' => 'Sala Azul'], $turmasDaEscolaSugestao)['motivo'], 'série'));
+afirmar('sugestão: escola que só escreve "1A", "2A", "3A": a última conclui',
+    sugestaoDeDestino(['id_sala' => 3, 'nome_sala' => '3A'], [['id_sala' => 1, 'nome_sala' => '1A'], ['id_sala' => 2, 'nome_sala' => '2A'],
+        ['id_sala' => 3, 'nome_sala' => '3A']])['destino'] === 'concluiu'
+    && sugestaoDeDestino(['id_sala' => 1, 'nome_sala' => '1A'], [['id_sala' => 1, 'nome_sala' => '1A'], ['id_sala' => 2, 'nome_sala' => '2A']])['destino'] === 2);
+
+afirmar('nome de aluno: maiúsculas com acento, sem espaço sobrando',
+    nomeDeAlunoPadronizado("  joão  da conceição ") === 'JOÃO DA CONCEIÇÃO'
+    && nomeDeAlunoPadronizado("kleberson duarte\tsantos") === 'KLEBERSON DUARTE SANTOS'
+    && nomeDeAlunoPadronizado('ÂNGELA Müller') === 'ÂNGELA MÜLLER');
+afirmar('histórico do aluno: só o que tem, com "e" no fim',
+    resumoDoHistorico(['atrasos' => 3, 'saidas' => 1, 'alertas' => 2]) === '3 entradas atrasadas, 1 saída antecipada e 2 alertas'
+    && resumoDoHistorico(['presencas' => 1]) === '1 presença'
+    && resumoDoHistorico(['atrasos' => 0]) === 'nada');
 afirmar('ano letivo: nada a mudar é recusado', planoDoEncerramento($turmasAno, [['id_sala' => 10, 'destino' => 'manter']], [])[1] !== null);
 afirmar('ano letivo: mandar a turma para ela mesma não muda ninguém', planoDoEncerramento($turmasAno, [['id_sala' => 10, 'destino' => 10]], [])[1] !== null);
 afirmar('ano letivo: turma de outra escola é recusada', planoDoEncerramento($turmasAno, [['id_sala' => 99, 'destino' => 'concluiu']], [])[1] !== null);

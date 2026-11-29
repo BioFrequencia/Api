@@ -84,7 +84,7 @@ function exigirAlunoAtivoDaEscola(PDO $conexao, $idAluno, int $idEscola): void {
         enviarErro("Erro no servidor ao localizar o aluno.", 500, $erro);
     }
     if (!$ativo) {
-        enviarErro("Este aluno saiu da escola (concluiu ou foi transferido). Para registrar algo, traga-o de volta na ficha dele.", 409);
+        enviarErro("Este aluno saiu da escola (concluiu, foi transferido ou deixou a escola). Para registrar algo, traga-o de volta na ficha dele.", 409);
     }
 }
 
@@ -95,6 +95,28 @@ function salaPertenceAEscola(PDO $conexao, $idSala, int $idEscola): bool {
     $stmt->bindValue(2, $idEscola);
     $stmt->execute();
     return (bool) $stmt->fetch();
+}
+
+/**
+ * A turma da escola que pode receber aluno: existe, é da escola e está
+ * ativa (migração 016). Encerra a requisição com o motivo, senão; devolve
+ * {id_sala, nome_sala}.
+ */
+function exigirTurmaAtivaDaEscola(PDO $conexao, $idSala, int $idEscola): array {
+    try {
+        $stmt = $conexao->prepare("SELECT id_sala, nome_sala, situacao_sala FROM tb_sala WHERE id_sala = ? AND id_escola = ?");
+        $stmt->execute([$idSala, $idEscola]);
+        $turma = $stmt->fetch(PDO::FETCH_ASSOC);
+    } catch (PDOException $erro) {
+        enviarErro("Erro no servidor ao localizar a turma.", 500, $erro);
+    }
+    if (!$turma) {
+        enviarErro("A sala/turma informada não existe.", 422);
+    }
+    if ($turma['situacao_sala'] !== 'ativa') {
+        enviarErro("A turma {$turma['nome_sala']} está encerrada: reabra-a em Escola › Turmas e horários ou escolha outra.", 409);
+    }
+    return ['id_sala' => (int) $turma['id_sala'], 'nome_sala' => $turma['nome_sala']];
 }
 
 /**
