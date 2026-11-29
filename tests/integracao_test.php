@@ -1552,11 +1552,25 @@ $validade = ($r['json']['dados']['expira_em'] ?? 0) - time();
 verificar('"Lembrar de mim": sessão de 30 dias', $validade > 29 * 86400 && $validade <= 30 * 86400, $r['texto']);
 $linha = sql("SELECT cliente, dispositivo, lembrar FROM tb_sessao WHERE id_sessao = ?", [$sidDe($tLembrar)])[0] ?? [];
 verificar('a sessão guarda o nome do aparelho e o "lembrar"', ($linha['dispositivo'] ?? '') === 'Chrome no Windows' && $verdadeiro($linha['lembrar'] ?? null) && ($linha['cliente'] ?? '') === 'site', $linha);
+$r = $entrar('coord1@escola.test', 'Senha@123', ['cliente' => 'app']);
+$tAppTurno = $r['json']['dados']['token'] ?? '';
+$validade = ($r['json']['dados']['expira_em'] ?? 0) - time();
+verificar('app sem "manter conectado": 12 horas', $validade > 11 * 3600 && $validade <= 12 * 3600, $r['texto']);
+$r = post('conta/renovarSessao.php', [], $tAppTurno);
+verificar('sessão sem "manter conectado" não renova: 409', $r['status'] === 409, $r['texto']);
 $r = $entrar('coord1@escola.test', 'Senha@123', ['cliente' => 'app', 'lembrar' => true]);
 $tApp = $r['json']['dados']['token'] ?? '';
 $validade = ($r['json']['dados']['expira_em'] ?? 0) - time();
-verificar('app: 12 horas (o "lembrar" não vale para o app)', $validade > 11 * 3600 && $validade <= 12 * 3600, $r['texto']);
+verificar('app com "manter conectado neste tablet": 30 dias', $validade > 29 * 86400 && $validade <= 30 * 86400, $r['texto']);
 verificar('sessão do app identificada como app', valor("SELECT dispositivo FROM tb_sessao WHERE id_sessao = ?", [$sidDe($tApp)]) === 'App BioFrequência (Android)');
+sql("UPDATE tb_sessao SET expira_em = NOW() + INTERVAL '2 days' WHERE id_sessao = ?", [$sidDe($tApp)]);
+$r = post('conta/renovarSessao.php', [], $tApp);
+$tAppRenovado = $r['json']['dados']['token'] ?? '';
+verificar('o tablet renova a sessão: token novo da MESMA sessão, mais 30 dias', $r['status'] === 200
+    && $sidDe($tAppRenovado) === $sidDe($tApp) && (($r['json']['dados']['expira_em'] ?? 0) - time()) > 29 * 86400
+    && $verdadeiro(valor("SELECT expira_em > NOW() + INTERVAL '29 days' FROM tb_sessao WHERE id_sessao = ?", [$sidDe($tApp)]))
+    && post('biometria/alunos.php', [], $tAppRenovado)['status'] === 200, $r['texto']);
+$tApp = $tAppRenovado;
 
 $r = post('conta/sessoes.php', [], $tLembrar);
 $lista = $r['json']['dados'] ?? [];
@@ -1573,6 +1587,7 @@ $r = post('conta/encerrarSessao.php', ['id_sessao' => $sidDe($tApp)], $tLembrar)
 verificar('desconectar o tablet: 200', $r['status'] === 200 && ($r['json']['dados']['era_este'] ?? null) === false, $r['texto']);
 $r = post('biometria/alunos.php', [], $tApp);
 verificar('token do tablet desconectado: 401 "Sessão encerrada"', $r['status'] === 401 && str_contains($r['json']['mensagem'] ?? '', 'encerrada'), $r['texto']);
+verificar('tablet desconectado não consegue renovar: 401', post('conta/renovarSessao.php', [], $tApp)['status'] === 401);
 $r = post('conta/encerrarSessao.php', ['outras' => true], $tLembrar);
 verificar('desconectar todos os outros: 200', $r['status'] === 200 && ($r['json']['dados']['encerradas'] ?? 0) >= 1, $r['texto']);
 verificar('...o login anterior caiu', post('user/listarSalas.php', [], $t1)['status'] === 401);

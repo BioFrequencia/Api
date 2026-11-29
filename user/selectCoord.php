@@ -16,7 +16,8 @@ require_once __DIR__ . '/../Authentication/tokenLogin.php';
  * "cliente": "app" pede uma sessão de 12 horas: o app fica num tablet da
  * escola o turno inteiro, e com as 2 horas do site a coordenação teria de
  * entrar de novo no meio da chegada dos alunos. "lembrar": true ("Lembrar
- * de mim" no site) pede 30 dias.
+ * de mim" no site, "Manter conectado neste tablet" no app) pede 30 dias,
+ * que o aparelho renova enquanto é usado (conta/renovarSessao.php).
  *
  * Cada login vira uma sessão (tb_sessao), que aparece em Minha conta >
  * Dispositivos conectados e pode ser encerrada de lá.
@@ -36,7 +37,7 @@ $dados = json_decode(file_get_contents("php://input"), true) ?? [];
 $email = $dados["email"] ?? null;
 $senha = $dados["senha"] ?? null;
 $cliente = ($dados["cliente"] ?? null) === 'app' ? 'app' : 'site';
-$lembrar = $cliente === 'site' && ($dados["lembrar"] ?? false) === true;
+$lembrar = ($dados["lembrar"] ?? false) === true;
 $duracaoSessao = duracaoDaSessao($cliente, $lembrar);
 
 if (!campoPreenchido($email) || !campoPreenchido($senha)) {

@@ -6,7 +6,11 @@
 
 /** Sessão do site: 2 horas. */
 const DURACAO_SESSAO_SITE = 60 * 120;
-/** Site com "Lembrar de mim": 30 dias (a sessão pode ser encerrada antes, em Minha conta). */
+/**
+ * "Lembrar de mim" no site e "Manter conectado neste tablet" no app: 30 dias,
+ * renováveis enquanto o aparelho for usado (conta/renovarSessao.php). A
+ * sessão pode ser encerrada antes, em Minha conta, ou pela troca de senha.
+ */
 const DURACAO_SESSAO_LEMBRAR = 60 * 60 * 24 * 30;
 /** Sessão do app de biometria, num tablet da escola durante o turno: 12 horas. */
 const DURACAO_SESSAO_APP = 60 * 60 * 12;
@@ -29,10 +33,10 @@ const CATEGORIAS_CHAMADO = ['duvida', 'problema', 'biometria', 'conta', 'sugesta
 const LIMITE_CHAMADOS_POR_DIA = 10;
 
 function duracaoDaSessao(string $cliente, bool $lembrar): int {
-    if ($cliente === 'app') {
-        return DURACAO_SESSAO_APP;
+    if ($lembrar) {
+        return DURACAO_SESSAO_LEMBRAR;
     }
-    return $lembrar ? DURACAO_SESSAO_LEMBRAR : DURACAO_SESSAO_SITE;
+    return $cliente === 'app' ? DURACAO_SESSAO_APP : DURACAO_SESSAO_SITE;
 }
 
 /**

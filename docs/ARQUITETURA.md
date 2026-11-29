@@ -24,8 +24,11 @@ App (celular)     --HTTPS + HMAC-------->  API (Render)
 1. **Login da coordenação**: `user/selectCoord.php` confere email (sem
    diferenciar maiúsculas) e senha (Argon2id; hashes antigos - bcrypt ou
    texto puro - são convertidos no login certo) e emite um JWT HS256 de 2 h
-   com o `id_coordenacao` em `sub` (30 dias com "Lembrar de mim"; 12 h no
-   app). Erros seguidos bloqueiam por um tempo (5 por e-mail ou 20 por
+   com o `id_coordenacao` em `sub` (30 dias com "Lembrar de mim" no site
+   ou "Manter conectado neste tablet" no app; 12 h no app sem ela). A
+   sessão de 30 dias é renovada por `conta/renovarSessao.php` (token novo
+   da mesma sessão, mais 30 dias): o tablet em uso não pede a senha, e a
+   sessão encerrada em Dispositivos conectados não renova. Erros seguidos bloqueiam por um tempo (5 por e-mail ou 20 por
    rede em 15 minutos, `tb_tentativa_login`, só com hashes) - 429 com
    `Retry-After`.
    O site guarda o token no `localStorage` e manda `Authorization:
