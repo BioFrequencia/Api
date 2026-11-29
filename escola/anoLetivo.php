@@ -8,23 +8,50 @@ require_once __DIR__ . '/../helpers/anoLetivo.php';
 require_once __DIR__ . '/../Authentication/Authentication.php';
 
 /**
- * Tela "Encerrar ano letivo" (só a gestão): as turmas da escola com os
- * alunos ativos de cada uma e quantos já saíram.
+ * Tela "Encerrar ano letivo" (só a gestão): as turmas ATIVAS da escola com
+ * os alunos ativos de cada uma, a sugestão de destino de cada turma (a
+ * próxima série com a mesma letra, ou "concluiu" na última - só o
+ * preenchimento inicial, a gestão confirma) e em que ano a escola está.
  *
- *   {} -> { turmas: [{ id_sala, nome_sala, periodo_sala, alunos: [{ id_aluno, nome_aluno }] }], ex_alunos }
+ *   {} -> { turmas: [{ id_sala, nome_sala, periodo_sala, alunos: [{ id_aluno, nome_aluno }],
+ *                      sugestao: { destino: id_sala | "concluiu" | null, motivo } }],
+ *           ex_alunos, encerradas, ano_atual, ano_letivo_encerrado, ano_a_encerrar, ano_novo, lembrete }
+ *
+ * ano_a_encerrar/ano_novo: o que o encerramento faz se a gestão não
+ * escolher outro ano; lembrete: está na hora de encerrar (dezembro, ou
+ * janeiro e fevereiro com o ano anterior aberto).
  */
 $idCoordenacao = autenticar();
 $conta = exigirGestor($conexao, $idCoordenacao);
+$idEscola = $conta['id_escola'];
 
 try {
-    $turmas = array_values(turmasComAlunosAtivos($conexao, $conta['id_escola']));
+    $turmas = array_values(turmasComAlunosAtivos($conexao, $idEscola));
     $stmt = $conexao->prepare("
         SELECT COUNT(*) FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala
         WHERE s.id_escola = ? AND a.situacao_aluno <> 'ativo'
     ");
-    $stmt->execute([$conta['id_escola']]);
+    $stmt->execute([$idEscola]);
     $exAlunos = (int) $stmt->fetchColumn();
+    $stmt = $conexao->prepare("SELECT COUNT(*) FROM tb_sala WHERE id_escola = ? AND situacao_sala = 'encerrada'");
+    $stmt->execute([$idEscola]);
+    $encerradas = (int) $stmt->fetchColumn();
+    $anoEncerrado = anoLetivoEncerrado($conexao, $idEscola);
 } catch (PDOException $erro) {
     enviarErro("Erro no servidor ao carregar as turmas.", 500, $erro);
 }
-enviarSucesso("Turmas carregadas.", ["turmas" => $turmas, "ex_alunos" => $exAlunos]);
+
+$agora = agoraNaEscola();
+$turmas = array_map(fn($turma) => $turma + ['sugestao' => sugestaoDeDestino($turma, $turmas)], $turmas);
+$temAlunos = array_sum(array_map(fn($turma) => count($turma['alunos']), $turmas)) > 0;
+$anoAEncerrar = anoParaEncerrar($anoEncerrado, $agora);
+enviarSucesso("Turmas carregadas.", [
+    "turmas" => $turmas,
+    "ex_alunos" => $exAlunos,
+    "encerradas" => $encerradas,
+    "ano_atual" => (int) $agora->format('Y'),
+    "ano_letivo_encerrado" => $anoEncerrado,
+    "ano_a_encerrar" => $anoAEncerrar,
+    "ano_novo" => $anoAEncerrar + 1,
+    "lembrete" => lembreteDoAnoLetivo($anoEncerrado, $temAlunos, $agora) !== null,
+]);

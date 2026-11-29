@@ -8,6 +8,16 @@ function campoPreenchido($valor): bool {
     return isset($valor) && is_string($valor) && trim($valor) !== '';
 }
 
+/**
+ * Nome de ALUNO como a escola pediu: em maiúsculas, com os acentos, sem
+ * espaços sobrando ("  joão  da conceição " -> "JOÃO DA CONCEIÇÃO"). Vale
+ * em todo cadastro, edição e importação de aluno - não para responsáveis
+ * nem para a equipe. É a mesma conversão da migração 016 no banco.
+ */
+function nomeDeAlunoPadronizado(string $nome): string {
+    return mb_strtoupper(trim(preg_replace('/\s+/u', ' ', $nome) ?? $nome), 'UTF-8');
+}
+
 function emailValido(?string $email): bool {
     if (!campoPreenchido($email)) return false;
     return filter_var(trim($email), FILTER_VALIDATE_EMAIL) !== false;

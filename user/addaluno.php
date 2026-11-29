@@ -5,6 +5,7 @@ require_once __DIR__ . '/../database/conexao.php';
 require_once __DIR__ . '/../helpers/validacao.php';
 require_once __DIR__ . '/../helpers/resposta.php';
 require_once __DIR__ . '/../helpers/escola.php';
+require_once __DIR__ . '/../helpers/anoLetivo.php';
 require_once __DIR__ . '/../Authentication/Authentication.php';
 
 // Só coordenadores autenticados podem cadastrar alunos.
@@ -34,22 +35,20 @@ if (!campoPreenchido($generoAluno) || !in_array($generoAluno, $generosAceitos, t
     enviarErro("Informe um gênero válido.", 422);
 }
 
-$nomeAluno = trim($nomeAluno);
+// Nome de aluno sempre em maiúsculas (pedido da escola; migração 016).
+$nomeAluno = nomeDeAlunoPadronizado($nomeAluno);
+if (mb_strlen($nomeAluno) > 150) {
+    enviarErro("O nome do aluno pode ter até 150 caracteres.", 422);
+}
+
+// A turma precisa existir, pertencer à escola de quem está cadastrando -
+// sem isso, bastaria mandar o id de uma turma de outra escola para
+// inserir um aluno no cadastro alheio - e estar ativa.
+$idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
+exigirTurmaAtivaDaEscola($conexao, $idSala, $idEscola);
 
 try {
-    // A turma precisa existir E pertencer à escola de quem está
-    // cadastrando - sem a segunda parte, bastaria mandar o id de uma
-    // turma de outra escola para inserir um aluno no cadastro alheio.
-    $idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
-    $verificaSala = $conexao->prepare("SELECT id_sala FROM tb_sala WHERE id_sala = ? AND id_escola = ?");
-    $verificaSala->bindValue(1, $idSala);
-    $verificaSala->bindValue(2, $idEscola);
-    $verificaSala->execute();
-
-    if ($verificaSala->rowCount() === 0) {
-        enviarErro("A sala/turma informada não existe.", 422);
-    }
-
+    $conexao->beginTransaction();
     $insert = $conexao->prepare(
         "INSERT INTO tb_aluno(nome_aluno,id_sala,dta_nasc_aluno,genero_aluno)
          VALUES(?,?,?,?)
@@ -60,10 +59,14 @@ try {
     $insert->bindValue(3, $dtaNascAluno);
     $insert->bindValue(4, $generoAluno);
     $insert->execute();
+    $idNovo = (int) $insert->fetchColumn();
+    abrirMatricula($conexao, $idNovo, (int) $idSala, anoLetivoVigente(anoLetivoEncerrado($conexao, $idEscola), agoraNaEscola()), (int) $idCoordenacao);
+    $conexao->commit();
 
-    $novoAluno = $insert->fetch(PDO::FETCH_ASSOC);
-
-    enviarSucesso("Aluno cadastrado com sucesso.", ["id_aluno" => $novoAluno["id_aluno"]]);
+    enviarSucesso("Aluno cadastrado com sucesso.", ["id_aluno" => $idNovo, "nome_aluno" => $nomeAluno]);
 } catch (PDOException $erro) {
+    if ($conexao->inTransaction()) {
+        $conexao->rollBack();
+    }
     enviarErro("Erro no servidor ao cadastrar o aluno.", 500, $erro);
 }
