@@ -136,15 +136,20 @@ function contatoPassouDoLimite(int $daRedeNaUltimaHora, int $noUltimoDia): bool 
  *
  * O X-Forwarded-For só vale com CONFIAR_PROXY=1, ligado no Render (a API
  * fica atrás do balanceador, e o REMOTE_ADDR é o do balanceador): aí vale
- * o primeiro endereço do cabeçalho. Sem a variável - XAMPP, Docker local,
- * qualquer servidor exposto direto -, o cabeçalho é ignorado, porque
- * qualquer um o escreve; vale o REMOTE_ADDR.
+ * o ÚLTIMO endereço do cabeçalho, o que o balanceador acrescentou. O
+ * proxy do Render acrescenta ao X-Forwarded-For que chegou em vez de
+ * trocá-lo, então o começo do cabeçalho pode ter sido escrito pelo
+ * próprio visitante para escapar do limite (o mesmo critério do limite de
+ * login, helpers/tentativas.php). Sem a variável - XAMPP, Docker local,
+ * qualquer servidor exposto direto -, o cabeçalho é ignorado; vale o
+ * REMOTE_ADDR.
  */
 function ipDoVisitante(array $servidor, bool $confiarProxy): string {
     if ($confiarProxy) {
-        $primeiro = trim(explode(',', (string) ($servidor['HTTP_X_FORWARDED_FOR'] ?? ''))[0]);
-        if (filter_var($primeiro, FILTER_VALIDATE_IP)) {
-            return $primeiro;
+        $partes = array_map('trim', explode(',', (string) ($servidor['HTTP_X_FORWARDED_FOR'] ?? '')));
+        $ultimo = end($partes);
+        if (is_string($ultimo) && filter_var($ultimo, FILTER_VALIDATE_IP)) {
+            return $ultimo;
         }
     }
     return (string) ($servidor['REMOTE_ADDR'] ?? '0.0.0.0');

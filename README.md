@@ -328,7 +328,7 @@ lower('<e-mail>')`. Nenhum preço ou plano comercial aparece na API.
 
 **O IP atrás do proxy.** No Render a API fica atrás do balanceador, e o
 `REMOTE_ADDR` é o dele: com `CONFIAR_PROXY=1` (já no `render.yaml`) vale o
-primeiro endereço do `X-Forwarded-For`. Sem a variável o cabeçalho é
+último endereço do `X-Forwarded-For` (o que o balanceador acrescentou: o do Render acrescenta ao cabeçalho recebido, e o começo dele pode ser forjado). Sem a variável o cabeçalho é
 ignorado, porque qualquer cliente o escreve — não ligue num servidor exposto
 direto. Quem forjar o cabeçalho atrás do proxy para trocar de "rede" ainda
 esbarra no limite do dia (100 no total). Os testes no Docker e no CI ligam
@@ -375,7 +375,7 @@ a variável para simular redes diferentes.
 | `WHATSAPP_TEMPLATE`, `WHATSAPP_TEMPLATE_IDIOMA` | não | Modelo aprovado pela Meta, com uma variável (`{{1}}`) que recebe a mensagem, e o idioma (padrão `pt_BR`). Fora da janela de 24 h a Meta só entrega modelos. |
 | `EMAIL_API_URL`, `EMAIL_API_TOKEN`, `EMAIL_REMETENTE` | para o cadastro | E-mail por HTTP, no formato da API do Resend (`{from, to[], subject, text, html}` com token Bearer): o link de confirmação de quem se cadastra, os avisos de aprovação e os avisos por e-mail aos responsáveis. O Render não tem servidor de e-mail, então `mail()` não entrega nada lá. Sem provedor, a equipe do sistema confirma o e-mail das contas novas à mão em `/admin`. |
 | `SMTP_REMETENTE` | não | Alternativa ao e-mail por HTTP: remetente para o `mail()` do PHP, num servidor com sendmail. |
-| `CONFIAR_PROXY` | no Render | `1` quando a API fica atrás de um proxy (o balanceador do Render): o formulário de contato do site lê o IP do primeiro endereço do `X-Forwarded-For`, para o limite por rede. Sem ela vale o `REMOTE_ADDR`. Nunca ligue num servidor exposto direto: qualquer um forja o cabeçalho. |
+| `CONFIAR_PROXY` | no Render | `1` quando a API fica atrás de um proxy (o balanceador do Render): o formulário de contato do site lê o IP do último endereço do `X-Forwarded-For` (o que o balanceador acrescentou), para o limite por rede. Sem ela vale o `REMOTE_ADDR`. Nunca ligue num servidor exposto direto: qualquer um forja o cabeçalho. |
 | `PROVEDORES_FALSOS_URL` | **só nos testes** | Manda as chamadas dos canais próprios das escolas (Brevo, Resend, Meta) para o servidor falso `tests/mock_provedores.php`. Nunca defina em produção: o diagnóstico do envio acusa como erro. |
 
 Cada escola também pode ter o **próprio e-mail e WhatsApp** (migração 015),

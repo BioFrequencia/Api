@@ -1321,7 +1321,9 @@ afirmar('contato: até 4 mensagens da rede na hora e 99 no dia ainda passam', !c
 afirmar('contato: a 6ª da mesma rede na hora é recusada', contatoPassouDoLimite(5, 5));
 afirmar('contato: com 100 no dia ninguém mais envia', contatoPassouDoLimite(0, 100));
 $servidorComProxy = ['REMOTE_ADDR' => '10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '203.0.113.9, 10.1.2.3'];
-afirmar('contato: com CONFIAR_PROXY, vale o primeiro IP do X-Forwarded-For', ipDoVisitante($servidorComProxy, true) === '203.0.113.9');
+afirmar('contato: com CONFIAR_PROXY, vale o último IP do X-Forwarded-For (o que o balanceador acrescentou; o começo pode ser forjado)',
+    ipDoVisitante($servidorComProxy, true) === '10.1.2.3'
+    && ipDoVisitante(['REMOTE_ADDR' => '10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '1.2.3.4, 203.0.113.9'], true) === '203.0.113.9');
 afirmar('contato: sem CONFIAR_PROXY, o X-Forwarded-For é ignorado', ipDoVisitante($servidorComProxy, false) === '10.0.0.1');
 afirmar('contato: X-Forwarded-For inválido cai no REMOTE_ADDR', ipDoVisitante(['REMOTE_ADDR' => '10.0.0.1', 'HTTP_X_FORWARDED_FOR' => 'lixo'], true) === '10.0.0.1'
     && ipDoVisitante(['REMOTE_ADDR' => '10.0.0.1'], true) === '10.0.0.1' && ipDoVisitante([], false) === '0.0.0.0');
