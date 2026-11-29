@@ -2765,7 +2765,8 @@ verificar('chave do Resend só de envio com remetente novo: 422 pedindo chave co
     && (int) valor("SELECT COUNT(*) FROM tb_canal_envio WHERE remetente = 'avisos@escola2.test'") === 0, $r['texto']);
 $r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'secretaria@escola2.test', 'credencial' => $chaveEscola2 . 'foradoar'], $tGestao2);
 verificar('o remetente que a escola já tem, com a Brevo fora do ar: salvo sem conferir', $r['status'] === 200
-    && ($r['json']['dados']['conferencia']['situacao'] ?? '') === 'inconclusivo' && ($r['json']['dados']['canal']['verificado_em'] ?? 'x') === null, $r['texto']);
+    && ($r['json']['dados']['conferencia']['situacao'] ?? '') === 'inconclusivo'
+    && array_key_exists('verificado_em', $r['json']['dados']['canal'] ?? []) && $r['json']['dados']['canal']['verificado_em'] === null, $r['texto']);
 verificar('a escola 2 volta para a chave dela (conferida)', post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo',
     'remetente' => 'secretaria@escola2.test', 'credencial' => $chaveEscola2], $tGestao2)['status'] === 200);
 
