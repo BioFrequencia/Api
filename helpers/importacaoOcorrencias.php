@@ -16,10 +16,15 @@
  * modelo traz na aba Alunos ou, sem código, pelo nome (e a turma).
  *
  * A entrada atrasada ou saída antecipada é opcional: uma linha só com o
- * nome e a turma de um aluno que a escola ainda não tem cadastra o aluno
- * (e a turma, se for nova), sem data de nascimento e com gênero
- * "Indefinido" - dá para completar depois pela importação de Turmas e
- * alunos. Aluno que já existe, numa linha sem entrada/saída, fica como está.
+ * nome e a turma de um aluno que a escola ainda não tem cadastra o aluno,
+ * sem data de nascimento e com gênero "Indefinido" - dá para completar
+ * depois pela importação de Turmas e alunos. A turma precisa já existir:
+ * esta planilha não tem o horário da aula, e turma sem horário aceitava
+ * registro a qualquer hora (problemaNoHorarioDaTurma). Aluno que já existe,
+ * numa linha sem entrada/saída, fica como está.
+ *
+ * Qualquer linha com erro bloqueia a importação inteira (importacaoBloqueada,
+ * em helpers/importacao.php).
  */
 
 require_once __DIR__ . '/importacao.php';
@@ -242,20 +247,11 @@ function montarPreviaDeOcorrencias(array $linhas, array $escola, string $agoraLo
     }
     [$hoje, $agora] = explode(' ', $agoraLocal);
     $variasAbas = count(array_unique(array_map(fn($l) => (string) ($l[2] ?? ''), $linhas))) > 1;
-    // Período de cada turma nova: o da primeira linha que informar (em qualquer aba).
-    $periodoDaTurmaNova = [];
-    foreach ($linhas as $item) {
-        $turmaDaLinha = textoDaCelula($item[1]['turma'] ?? null);
-        $textoPeriodo = textoDaCelula($item[1]['periodo'] ?? null);
-        if ($turmaDaLinha === '' || $textoPeriodo === '' || lerPeriodo($textoPeriodo) === null) continue;
-        $periodoDaTurmaNova[chaveDeNome($turmaDaLinha)] ??= lerPeriodo($textoPeriodo);
-    }
     $rotuloDaLinha = fn(int $numero, ?string $aba) => $variasAbas && $aba !== null ? "{$numero} da aba {$aba}" : (string) $numero;
 
     $vistas = [];
     $saida = [];
     $alunosNovos = [];      // chave do aluno novo => ['nome', 'turma' (chave), 'linha']
-    $turmasNovas = [];      // chave da turma nova => ['nome', 'periodo', 'linha']
     $cadastroListado = [];  // aluno novo que já tem uma linha 'cadastro'
     $jaCadastrados = 0;
     foreach ($linhas as $item) {
@@ -311,17 +307,9 @@ function montarPreviaDeOcorrencias(array $linhas, array $escola, string $agoraLo
                 if ($parecido !== null) {
                     $erros[] = "\"{$linha['nome']}\" não está na turma {$linha['turma']}, mas lá há \"{$parecido}\": corrija o nome"
                         . ' (se for outro aluno, cadastre pela tela de Turmas e alunos)';
+                } elseif ($chaveTurma === null) {
+                    $erros[] = "a turma \"{$linha['turma']}\" não está cadastrada: cadastre a turma (com o horário) em Turmas antes de importar";
                 } else {
-                    if ($chaveTurma === null) {
-                        $chaveTurma = chaveDeNome($linha['turma']);
-                        $turmasNovas[$chaveTurma] ??= [
-                            'nome' => $linha['turma'], 'periodo' => $periodoDaTurmaNova[$chaveTurma] ?? 'Indefinido', 'linha' => $rotulo,
-                        ];
-                        if ($linha['periodo'] !== null && $linha['periodo'] !== $turmasNovas[$chaveTurma]['periodo']) {
-                            $avisos[] = "a turma nova {$turmasNovas[$chaveTurma]['nome']} fica com o período "
-                                . mb_strtolower($turmasNovas[$chaveTurma]['periodo']) . ', o primeiro informado na planilha';
-                        }
-                    }
                     $chaveNovo = chaveDeNome($linha['nome']) . '|' . $chaveTurma;
                     $alunosNovos[$chaveNovo] ??= ['nome' => $linha['nome'], 'turma' => $chaveTurma, 'linha' => $rotulo];
                 }
@@ -332,14 +320,8 @@ function montarPreviaDeOcorrencias(array $linhas, array $escola, string $agoraLo
             $erros[] = "{$aluno['nome']} é da turma {$aluno['turma']}, não da {$linha['turma']}";
         }
 
-        // A turma do aluno novo: uma que a escola já tem ou a nova desta planilha.
-        $turmaDoNovo = null;
-        if ($chaveNovo !== null) {
-            $chaveDaTurma = $alunosNovos[$chaveNovo]['turma'];
-            $turmaDoNovo = isset($turmasNovas[$chaveDaTurma])
-                ? ['nome' => $turmasNovas[$chaveDaTurma]['nome'], 'periodo' => $turmasNovas[$chaveDaTurma]['periodo'], 'inicio' => null, 'fim' => null, 'nova' => true]
-                : $turmas[$chaveDaTurma] + ['nova' => false];
-        }
+        // A turma do aluno novo: sempre uma que a escola já tem.
+        $turmaDoNovo = $chaveNovo !== null ? $turmas[$alunosNovos[$chaveNovo]['turma']] : null;
 
         // Dia e horário: as mesmas regras do lançamento manual.
         $horario = null;
@@ -400,7 +382,7 @@ function montarPreviaDeOcorrencias(array $linhas, array $escola, string $agoraLo
             'aluno' => $aluno['nome'] ?? $linha['nome'],
             'turma' => $aluno['turma'] ?? $turmaDoNovo['nome'] ?? $linha['turma'],
             'aluno_novo' => $chaveNovo !== null,
-            'turma_nova' => $turmaDoNovo['nova'] ?? false,
+            'turma_nova' => false,
             'chave_aluno_novo' => $chaveNovo,
             'data' => $linha['data'],
             'hora' => $linha['hora'],
@@ -414,24 +396,17 @@ function montarPreviaDeOcorrencias(array $linhas, array $escola, string $agoraLo
         ];
     }
 
-    // Só entra o aluno novo (e a turma nova) de alguma linha que vai entrar.
+    // Só entra o aluno novo de alguma linha que vai entrar.
     $alunosQueEntram = [];
     foreach ($saida as $l) {
         if ($l['chave_aluno_novo'] !== null && in_array($l['situacao'], ['nova', 'cadastro'], true)) {
             $alunosQueEntram[$l['chave_aluno_novo']] ??= $alunosNovos[$l['chave_aluno_novo']] + ['primeira' => $rotuloDaLinha($l['linha'], $l['aba'])];
         }
     }
-    $turmasQueEntram = [];
-    foreach ($alunosQueEntram as $novo) {
-        if (isset($turmasNovas[$novo['turma']])) $turmasQueEntram[$novo['turma']] = $turmasNovas[$novo['turma']];
-    }
     foreach ($saida as &$l) {
         $novo = $l['chave_aluno_novo'] !== null ? ($alunosQueEntram[$l['chave_aluno_novo']] ?? null) : null;
         if ($novo !== null && $novo['primeira'] === $rotuloDaLinha($l['linha'], $l['aba'])) {
-            $l['avisos'][] = isset($turmasQueEntram[$novo['turma']])
-                ? "aluno novo, na turma nova {$turmasQueEntram[$novo['turma']]['nome']} (período "
-                    . mb_strtolower($turmasQueEntram[$novo['turma']]['periodo']) . '): cadastrado sem data de nascimento e gênero'
-                : 'aluno novo: cadastrado sem data de nascimento e gênero';
+            $l['avisos'][] = 'aluno novo: cadastrado sem data de nascimento e gênero';
         }
     }
     unset($l);
@@ -443,10 +418,9 @@ function montarPreviaDeOcorrencias(array $linhas, array $escola, string $agoraLo
             fn($chave, $a) => ['chave' => $chave, 'nome' => $a['nome'], 'turma' => $a['turma']],
             array_keys($alunosQueEntram), $alunosQueEntram
         )),
-        'turmas_novas' => array_values(array_map(
-            fn($chave, $t) => ['chave' => $chave, 'nome' => $t['nome'], 'periodo' => $t['periodo']],
-            array_keys($turmasQueEntram), $turmasQueEntram
-        )),
+        // Sempre vazia desde que a planilha deixou de criar turma (fica para
+        // os clientes que ainda leem o campo).
+        'turmas_novas' => [],
         'resumo' => [
             'novas' => count($novas),
             'existentes' => count(array_filter($saida, fn($l) => $l['situacao'] === 'existente')),
@@ -454,7 +428,7 @@ function montarPreviaDeOcorrencias(array $linhas, array $escola, string $agoraLo
             'atrasos_novos' => count(array_filter($novas, fn($l) => $l['tipo'] === 'atraso')),
             'saidas_novas' => count(array_filter($novas, fn($l) => $l['tipo'] === 'saida')),
             'alunos_novos' => count($alunosQueEntram),
-            'turmas_novas' => count($turmasQueEntram),
+            'turmas_novas' => 0,
             'ja_cadastrados' => $jaCadastrados,
         ],
     ];

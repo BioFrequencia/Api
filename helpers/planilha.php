@@ -316,8 +316,9 @@ function modeloDaImportacao(array $turmasDaEscola): Spreadsheet {
         ['', false],
         ['Aba Turmas', true],
         ['Turma (obrigatório): o nome como aparece no sistema, com a série. Ex.: 1º A, 6º B, 3ª Série C.', false],
-        ['Período: Matutino, Vespertino, Noturno ou Integral. Em branco, a turma entra como "Indefinido" (dá para mudar depois).', false],
-        ['Início da aula e Fim da aula (opcionais, juntos): HH:MM. Em branco, vale o horário padrão do período.', false],
+        ['Período (obrigatório): Matutino, Vespertino, Noturno ou Integral.', false],
+        ['Início da aula e Fim da aula (obrigatórios): HH:MM, ex.: 07:00 e 12:20. É esse horário que decide o que é entrada atrasada e saída antecipada.', false],
+        ['Uma turma que a escola já tem pode aparecer na aba sem o horário: ela fica como está (o horário dela muda em Escola > Turmas e horários).', false],
         ['', false],
         ['Aba Alunos', true],
         ['Nome completo e Turma são obrigatórios. Data de nascimento (dd/mm/aaaa) e Gênero (Feminino ou Masculino) podem ficar em branco e ser completados depois: importe de novo com os dados.', false],
@@ -327,7 +328,7 @@ function modeloDaImportacao(array $turmasDaEscola): Spreadsheet {
         ['', false],
         ['O que acontece na importação', true],
         ['Turma ou aluno que a escola já tem (aluno: mesmo nome e mesma data de nascimento ou, sem a data, mesmo nome na mesma turma) fica como está - importar de novo não duplica.', false],
-        ['Linhas com erro aparecem na prévia com o motivo e não entram; as outras são cadastradas juntas, de uma vez.', false],
+        ['Linhas com erro aparecem na prévia com o motivo. Enquanto houver uma linha com erro, nada é importado: corrija a planilha e envie de novo.', false],
         ['', false],
         ['Turmas que a escola já tem', true],
     ];
@@ -412,7 +413,7 @@ function modeloDeOcorrencias(array $alunos, string $hojeLocal): Spreadsheet {
         ['As linhas 2 a ' . $fim . ' já buscam o nome e a turma pelo código. Para mais linhas, copie a última para baixo.', false],
         ['', false],
         ['O que acontece na importação', true],
-        ['Aluno que a escola ainda não tem: escreva o nome completo e a turma (sem o código), aqui ou numa linha nova da aba Alunos. Ele é cadastrado na importação, sem data de nascimento; a entrada atrasada ou saída antecipada é opcional.', false],
+        ['Aluno que a escola ainda não tem: escreva o nome completo e a turma (sem o código), aqui ou numa linha nova da aba Alunos. Ele é cadastrado na importação, sem data de nascimento; a entrada atrasada ou saída antecipada é opcional. A turma precisa já estar cadastrada no sistema, com o horário (a planilha não cria turma).', false],
         ['O que já está registrado no sistema (mesmo aluno, mesmo dia e mesmo tipo) fica como está - importar de novo não duplica.', false],
         ['Linhas com erro aparecem na prévia com o motivo e não entram; as outras entram juntas, de uma vez.', false],
         ['Os responsáveis não recebem um aviso por registro importado (chegaria atrasado). O aviso de quando o aluno passa do limite da escola continua valendo.', false],
@@ -433,7 +434,7 @@ function modeloDeOcorrencias(array $alunos, string $hojeLocal): Spreadsheet {
     $ocorrencias->setTitle('Ocorrências');
     estilizarCabecalho(
         $ocorrencias,
-        // O período só serve para turma nova (vem da aba Alunos): fora das colunas da aba Ocorrências.
+        // O período fica só como consulta (a turma vem do cadastro): fora das colunas da aba Ocorrências.
         array_map(fn($chave) => COLUNAS_OCORRENCIAS[$chave][0], array_keys(array_diff_key(COLUNAS_OCORRENCIAS, ['periodo' => true]))),
         [15, 34, 12, 13, 10, 19, 30, 13, 34, 24]
     );

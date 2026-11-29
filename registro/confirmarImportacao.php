@@ -50,6 +50,12 @@ try {
     $conexao->prepare("SELECT pg_advisory_xact_lock(4344143, ?)")->execute([$idEscola]);
     $escola = dadosDaEscolaParaOcorrencias($conexao, $idEscola, $lido['linhas']);
     $previa = montarPreviaDeOcorrencias($lido['linhas'], $escola, agoraNaEscolaParaPrevia());
+    // Qualquer linha com erro: nada entra - a coordenação corrige e envia de novo.
+    $bloqueio = importacaoBloqueada($previa);
+    if ($bloqueio !== null) {
+        $conexao->rollBack();
+        enviarErro($bloqueio, 422, null, ['resumo' => $previa['resumo']]);
+    }
     if ($previa['resumo']['novas'] === 0 && $previa['resumo']['alunos_novos'] === 0) {
         $conexao->rollBack();
         enviarErro("Nada novo para registrar: tudo o que é válido nesta planilha já está no sistema.", 422, null, ['resumo' => $previa['resumo']]);

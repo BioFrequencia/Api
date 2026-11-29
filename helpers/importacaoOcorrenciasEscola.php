@@ -106,9 +106,9 @@ function agoraNaEscolaParaPrevia(): string {
 }
 
 /**
- * Grava a prévia - DENTRO da transação de quem chama: primeiro as turmas e
- * os alunos novos (aluno sem data de nascimento e com gênero "Indefinido",
- * para completar depois), depois as linhas 'nova', pela mesma função do
+ * Grava a prévia - DENTRO da transação de quem chama: primeiro os alunos
+ * novos, nas turmas que a escola já tem (sem data de nascimento e com gênero
+ * "Indefinido", para completar depois), depois as linhas 'nova', pela mesma função do
  * lançamento manual, que trava cada aluno e não duplica o dia. Entrada
  * atrasada importada é lançamento da coordenação (origem 'manual').
  * Devolve as contagens e os alunos que ganharam registro (para o aviso de
@@ -118,12 +118,6 @@ function gravarOcorrenciasImportadas(PDO $conexao, int $idEscola, int $idCoorden
     $resultado = ['atrasos_criados' => 0, 'saidas_criadas' => 0, 'alunos_criados' => 0, 'turmas_criadas' => 0, 'alunos' => []];
 
     $idDaTurma = array_map(fn($turma) => $turma['id_sala'], $turmasDaEscola);
-    $novaTurma = $conexao->prepare("INSERT INTO tb_sala (nome_sala, periodo_sala, id_escola) VALUES (?, ?, ?) RETURNING id_sala");
-    foreach ($previa['turmas_novas'] ?? [] as $turma) {
-        $novaTurma->execute([mb_substr($turma['nome'], 0, 50), $turma['periodo'], $idEscola]);
-        $idDaTurma[$turma['chave']] = (int) $novaTurma->fetchColumn();
-        $resultado['turmas_criadas']++;
-    }
     $idDoAlunoNovo = [];
     $novoAluno = $conexao->prepare("
         INSERT INTO tb_aluno (nome_aluno, id_sala, dta_nasc_aluno, genero_aluno) VALUES (?, ?, NULL, 'Indefinido') RETURNING id_aluno
