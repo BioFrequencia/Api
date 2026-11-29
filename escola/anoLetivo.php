@@ -17,16 +17,20 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *                      sugestao: { destino: id_sala | "concluiu" | null, motivo } }],
  *           ex_alunos, encerradas, ano_atual, ano_letivo_encerrado, ano_a_encerrar, ano_novo, lembrete }
  *
- * ano_a_encerrar/ano_novo: o que o encerramento faz se a gestão não
- * escolher outro ano; lembrete: está na hora de encerrar (dezembro, ou
- * janeiro e fevereiro com o ano anterior aberto).
+ * ano_a_encerrar/ano_novo: o ano que o encerramento fecha e o que abre (em
+ * janeiro e fevereiro, sempre o anterior); com ano_letivo_encerrado >=
+ * ano_a_encerrar, ele já foi encerrado. Quem já está no ano novo (entrou
+ * depois da virada) não aparece. lembrete: está na hora de encerrar
+ * (dezembro, ou janeiro e fevereiro com o ano anterior aberto).
  */
 $idCoordenacao = autenticar();
 $conta = exigirGestor($conexao, $idCoordenacao);
 $idEscola = $conta['id_escola'];
 
+$agora = agoraNaEscola();
+$anoAEncerrar = anoParaEncerrar($agora);
 try {
-    $turmas = array_values(turmasComAlunosAtivos($conexao, $idEscola));
+    $turmas = array_values(turmasComAlunosAtivos($conexao, $idEscola, $anoAEncerrar + 1));
     $stmt = $conexao->prepare("
         SELECT COUNT(*) FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala
         WHERE s.id_escola = ? AND a.situacao_aluno <> 'ativo'
@@ -41,10 +45,8 @@ try {
     enviarErro("Erro no servidor ao carregar as turmas.", 500, $erro);
 }
 
-$agora = agoraNaEscola();
 $turmas = array_map(fn($turma) => $turma + ['sugestao' => sugestaoDeDestino($turma, $turmas)], $turmas);
 $temAlunos = array_sum(array_map(fn($turma) => count($turma['alunos']), $turmas)) > 0;
-$anoAEncerrar = anoParaEncerrar($anoEncerrado, $agora);
 enviarSucesso("Turmas carregadas.", [
     "turmas" => $turmas,
     "ex_alunos" => $exAlunos,

@@ -1150,9 +1150,10 @@ $agoraJan = new DateTimeImmutable('2027-01-15 10:00', new DateTimeZone('America/
 $agoraMar = new DateTimeImmutable('2027-03-15 10:00', new DateTimeZone('America/Sao_Paulo'));
 afirmar('ano letivo vigente: o do calendário, ou o seguinte ao último encerrado',
     anoLetivoVigente(null, $agoraDez) === 2026 && anoLetivoVigente(2026, $agoraDez) === 2027 && anoLetivoVigente(2025, $agoraJan) === 2027);
-afirmar('ano a encerrar: o corrente; em jan/fev, o anterior se ainda aberto',
-    anoParaEncerrar(null, $agoraDez) === 2026 && anoParaEncerrar(null, $agoraJan) === 2026
-    && anoParaEncerrar(2026, $agoraJan) === 2027 && anoParaEncerrar(null, $agoraMar) === 2027);
+afirmar('ano a encerrar: o corrente; em jan/fev, sempre o anterior',
+    anoParaEncerrar($agoraDez) === 2026 && anoParaEncerrar($agoraJan) === 2026 && anoParaEncerrar($agoraMar) === 2027
+    && anoParaEncerrar(new DateTimeImmutable('2027-02-28 23:59', new DateTimeZone('America/Sao_Paulo'))) === 2026
+    && anoParaEncerrar(new DateTimeImmutable('2027-03-01 00:00', new DateTimeZone('America/Sao_Paulo'))) === 2027);
 afirmar('lembrete do ano letivo: dezembro ou começo do ano com o anterior aberto, só com alunos ativos',
     lembreteDoAnoLetivo(null, true, $agoraDez) === 2026 && lembreteDoAnoLetivo(2026, true, $agoraDez) === null
     && lembreteDoAnoLetivo(2025, true, $agoraJan) === 2026 && lembreteDoAnoLetivo(2026, true, $agoraJan) === null

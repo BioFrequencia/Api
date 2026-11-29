@@ -2947,12 +2947,22 @@ verificar('excluir a turma criada por engano', $r['status'] === 200 && (int) val
 verificar('excluir turma de outra escola: 404', post('escola/excluirTurma.php', ['id_sala' => $sala8], $t3)['status'] === 404);
 
 // Fim do ano: sugestão, repetente, formando, turma que fica vazia e ano que não encerra duas vezes.
+$anoNovoHelen = (int) (post('escola/anoLetivo.php', [], $t3)['json']['dados']['ano_novo'] ?? 0);
+// Hugo entrou depois da virada do calendário (encerramento atrasado, em janeiro): já está no ano novo.
+$hugo = $alunoCiclo($sala6c, 'Hugo Chegou Depois');
+sql("UPDATE tb_matricula SET ano_letivo = ? WHERE id_aluno = ? AND fim IS NULL", [$anoNovoHelen, $hugo]);
 $r = post('escola/anoLetivo.php', [], $t3);
 $telaAno = array_column($r['json']['dados']['turmas'] ?? [], null, 'id_sala');
 verificar('a tela do fim do ano sugere 6º C -> 7º C e 9º C conclui', $r['status'] === 200
     && ($telaAno[$sala6c]['sugestao']['destino'] ?? null) === $sala7c && ($telaAno[$sala9c]['sugestao']['destino'] ?? null) === 'concluiu'
-    && is_int($r['json']['dados']['ano_novo'] ?? null) && array_key_exists('lembrete', $r['json']['dados'] ?? []), $r['texto']);
-$anoNovoHelen = (int) ($r['json']['dados']['ano_novo'] ?? 0);
+    && ($r['json']['dados']['ano_novo'] ?? null) === $anoNovoHelen && ($r['json']['dados']['ano_a_encerrar'] ?? null) === $anoNovoHelen - 1
+    && array_key_exists('lembrete', $r['json']['dados'] ?? []), $r['texto']);
+verificar('quem já está no ano novo não aparece na tela do fim do ano', $hugo > 0
+    && in_array($beto, array_column($telaAno[$sala6c]['alunos'] ?? [], 'id_aluno'), true)
+    && !in_array($hugo, array_column($telaAno[$sala6c]['alunos'] ?? [], 'id_aluno'), true), $telaAno[$sala6c] ?? $r['texto']);
+$r = post('escola/encerrarAnoLetivo.php', ['ano_novo' => $anoNovoHelen - 1, 'turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c]]], $t3);
+verificar('o ano novo não é livre: só o seguinte ao ano a encerrar (422)', $r['status'] === 422
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'Ano letivo novo inválido'), $r['texto']);
 $r = post('escola/encerrarAnoLetivo.php', [
     'turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c], ['id_sala' => $sala9c, 'destino' => 'concluiu']],
     'excecoes' => [['id_aluno' => $beto, 'destino' => 'manter', 'resultado' => 'reprovado']],
@@ -2973,6 +2983,10 @@ verificar('matrículas: Beto "reprovado" e de novo no 6º C no ano novo; Ana "ap
     && valor("SELECT resultado FROM tb_matricula WHERE id_aluno = ? AND fim IS NOT NULL ORDER BY id_matricula DESC LIMIT 1", [$ana]) === 'aprovado'
     && valor("SELECT resultado FROM tb_matricula WHERE id_aluno = ?", [$caio]) === 'concluiu');
 verificar('a escola guarda o ano encerrado', (int) valor("SELECT ano_letivo_encerrado FROM tb_configuracao_escola WHERE id_escola = ?", [$idHelen]) === $anoNovoHelen - 1);
+verificar('o encerramento não mexe em quem já estava no ano novo: Hugo no 6º C, só com a matrícula do ano novo',
+    (int) valor("SELECT id_sala FROM tb_aluno WHERE id_aluno = ?", [$hugo]) === $sala6c
+    && valor("SELECT string_agg(id_sala || ':' || ano_letivo || ':' || (fim IS NULL), ',') FROM tb_matricula WHERE id_aluno = ?", [$hugo])
+        === "$sala6c:$anoNovoHelen:true");
 $r = post('escola/encerrarAnoLetivo.php', ['ano_novo' => $anoNovoHelen, 'turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c]]], $t3);
 verificar('o mesmo ano não encerra duas vezes: 409 (ninguém sobe duas séries)', $r['status'] === 409
     && (int) valor("SELECT id_sala FROM tb_aluno WHERE id_aluno = ?", [$beto]) === $sala6c, $r['texto']);
