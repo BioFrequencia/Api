@@ -2704,6 +2704,10 @@ verificar('a coordenação corrige o cadastro: nome em maiúsculas, gênero e se
     && ($r['json']['dados']['nome_aluno'] ?? '') === 'ANA MARIA CICLO' && array_key_exists('dta_nasc_aluno', $r['json']['dados'] ?? [])
     && $r['json']['dados']['dta_nasc_aluno'] === null
     && valor("SELECT nome_aluno || '|' || genero_aluno FROM tb_aluno WHERE id_aluno = ?", [$ana]) === 'ANA MARIA CICLO|Indefinido', $r['texto']);
+$r = post('user/historicoAluno.php', ['id_aluno' => $ana], $t4);
+verificar('a ficha traz o nascimento e o gênero (para o formulário de edição)', $r['status'] === 200
+    && array_key_exists('dta_nasc_aluno', $r['json']['dados']['aluno'] ?? []) && $r['json']['dados']['aluno']['dta_nasc_aluno'] === null
+    && ($r['json']['dados']['aluno']['genero_aluno'] ?? '') === 'Indefinido', $r['texto']);
 verificar('gênero estranho: 422', post('user/atualizarAluno.php', ['id_aluno' => $ana, 'genero_aluno' => 'X'], $t4)['status'] === 422);
 verificar('aluno de outra escola: 404', post('user/atualizarAluno.php', ['id_aluno' => $ana, 'nome_aluno' => 'x'], $t1)['status'] === 404);
 verificar('turma de outra escola: 422', post('user/atualizarAluno.php', ['id_aluno' => $ana, 'id_sala' => $sala1], $t4)['status'] === 422);

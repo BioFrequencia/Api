@@ -66,7 +66,8 @@ try {
     // biometria (consentimento, facial, digitais), para o painel
     // "Biometria" da página do aluno no site.
     $stmtAluno = $conexao->prepare("
-        SELECT al.id_aluno, al.nome_aluno, s.id_sala, s.nome_sala, s.periodo_sala, s.situacao_sala,
+        SELECT al.id_aluno, al.nome_aluno, al.dta_nasc_aluno::text AS dta_nasc_aluno, al.genero_aluno,
+               s.id_sala, s.nome_sala, s.periodo_sala, s.situacao_sala,
                al.situacao_aluno, to_char(al.saiu_em AT TIME ZONE 'UTC' AT TIME ZONE '" . FUSO_ESCOLA . "', 'YYYY-MM-DD') AS saiu_em,
                to_char(s.horario_inicio, 'HH24:MI') AS horario_inicio, to_char(s.horario_fim, 'HH24:MI') AS horario_fim,
                c.nome_responsavel AS consentimento_responsavel, c.registrado_em AS consentimento_em,
