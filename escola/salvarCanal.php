@@ -18,7 +18,9 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *   - recusou (chave errada, remetente não verificado, ID de outro número):
  *     422 com o motivo, nada gravado;
  *   - não deu para conferir (provedor fora do ar, chave só de envio):
- *     grava e avisa para usar o envio de teste;
+ *     remetente/número novo para a escola: 422 (seria reservado sem prova
+ *     de que é dela); o que a escola já tem: grava e avisa para usar o
+ *     envio de teste;
  *   - confirmou: grava como verificado.
  * O e-mail, o número e o ID do número não podem ser de outra escola (409).
  */
@@ -59,6 +61,10 @@ try {
 $conferencia = conferirCanalNoProvedor($canal, $credencial);
 if ($conferencia['situacao'] === 'recusado') {
     enviarErro($conferencia['texto'], 422, null, ['conferencia' => $conferencia]);
+}
+$semConferir = motivoParaNaoGravarSemConferir($atual, $canal, $conferencia);
+if ($semConferir !== null) {
+    enviarErro($semConferir, 422, null, ['conferencia' => $conferencia]);
 }
 
 try {

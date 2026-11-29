@@ -2749,6 +2749,21 @@ $r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 
 verificar('chave recusada pela Brevo: 422', $r['status'] === 422 && str_contains($r['texto'], 'chave'), $r['texto']);
 $r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'secretaria@escola2.test', 'credencial' => $chaveEscola2], $tGestao2);
 verificar('a escola 2 cadastra o próprio e-mail', $r['status'] === 200, $r['texto']);
+// Sem conferência, remetente novo não é gravado (ficaria reservado para a escola sem prova de que é dela).
+$remetenteDaEscola2 = fn() => valor("SELECT remetente FROM tb_canal_envio WHERE id_escola = ? AND canal = 'email'", [$escola2]);
+$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'avisos@escola2.test', 'credencial' => $chaveEscola2 . 'foradoar'], $tGestao2);
+verificar('Brevo fora do ar com remetente novo: 422 (tente de novo), o remetente gravado não muda', $r['status'] === 422
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'alguns minutos') && $remetenteDaEscola2() === 'secretaria@escola2.test', $r['texto']);
+$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'resend', 'remetente' => 'avisos@escola2.test',
+    'credencial' => 're_chave-so-de-envio-' . bin2hex(random_bytes(8)) . 'restrita'], $tGestao2);
+verificar('chave do Resend só de envio com remetente novo: 422 pedindo chave com acesso total, nada reservado', $r['status'] === 422
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'acesso total') && $remetenteDaEscola2() === 'secretaria@escola2.test'
+    && (int) valor("SELECT COUNT(*) FROM tb_canal_envio WHERE remetente = 'avisos@escola2.test'") === 0, $r['texto']);
+$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'secretaria@escola2.test', 'credencial' => $chaveEscola2 . 'foradoar'], $tGestao2);
+verificar('o remetente que a escola já tem, com a Brevo fora do ar: salvo sem conferir', $r['status'] === 200
+    && ($r['json']['dados']['conferencia']['situacao'] ?? '') === 'inconclusivo' && ($r['json']['dados']['canal']['verificado_em'] ?? 'x') === null, $r['texto']);
+verificar('a escola 2 volta para a chave dela (conferida)', post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo',
+    'remetente' => 'secretaria@escola2.test', 'credencial' => $chaveEscola2], $tGestao2)['status'] === 200);
 
 $antesE = count(emailsPara('resp.e@exemplo.test'));
 $r = post('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá, {responsavel}. Teste do canal da escola.',

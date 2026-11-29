@@ -31,6 +31,9 @@ Desde a migração 015, cada escola cadastra **os próprios canais** em
 - **Ao salvar, o provedor confere** sem mandar mensagem: a Brevo diz se o
   remetente está ativo na conta, o Resend se o domínio está verificado, a
   Meta se o ID é daquele número. Recusou: nada é gravado e a tela explica.
+  Não deu para conferir (provedor fora do ar, chave do Resend só de envio):
+  um remetente ou número novo também não é gravado (ficaria reservado sem
+  prova de que é da escola); o que a escola já tem pode ser salvo de novo.
   Depois, **Enviar teste** manda uma mensagem para o e-mail ou celular de
   quem está configurando.
 - **Sem canal próprio**, vale o do sistema (seções 2 e 3); sem ele, a

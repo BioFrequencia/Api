@@ -1253,6 +1253,28 @@ afirmar('Meta: o ID é de outro número', interpretarNumeroMeta(200, json_encode
 afirmar('Meta: token vencido (190) é explicado',
     str_contains(interpretarNumeroMeta(401, json_encode(['error' => ['code' => 190, 'message' => 'x']]), '5511999991111')['texto'], 'token'));
 
+// Sem conferência, só o remetente/número que a escola já tem é gravado.
+$foraDoAr = interpretarRemetentesBrevo(0, null, 'secretaria@escola.test');
+$chaveRestrita = interpretarDominiosResend(401, json_encode(['name' => 'restricted_api_key']), 'secretaria@escola.test');
+$emailGravado = ['remetente' => 'Secretaria@Escola.test', 'id_numero' => null];
+afirmar('sem conferir: remetente novo (escola sem canal) é recusado, tente de novo',
+    str_contains((string) motivoParaNaoGravarSemConferir(null, $canalEmail, $foraDoAr), 'alguns minutos'));
+afirmar('sem conferir: o remetente que a escola já tem é gravado de novo',
+    motivoParaNaoGravarSemConferir($emailGravado, $canalEmail, $foraDoAr) === null);
+afirmar('sem conferir: trocar para outro remetente é recusado',
+    motivoParaNaoGravarSemConferir(['remetente' => 'outro@escola.test', 'id_numero' => null], $canalEmail, $foraDoAr) !== null);
+afirmar('sem conferir: chave do Resend só de envio pede uma com acesso total',
+    str_contains((string) motivoParaNaoGravarSemConferir(null, ['provedor' => 'resend'] + $canalEmail, $chaveRestrita), 'acesso total'));
+afirmar('conferido (ok ou recusado) não passa por essa regra',
+    motivoParaNaoGravarSemConferir(null, $canalEmail, ['situacao' => 'ok', 'texto' => '']) === null);
+$foraDoArMeta = interpretarNumeroMeta(0, null, '5511999991111');
+afirmar('sem conferir: o número que a escola já tem é gravado de novo',
+    motivoParaNaoGravarSemConferir(['remetente' => '5511999991111', 'id_numero' => '106540352242922'], $canalWhats, $foraDoArMeta) === null);
+afirmar('sem conferir: o mesmo número com outro ID da Meta é recusado',
+    str_contains((string) motivoParaNaoGravarSemConferir(['remetente' => '5511999991111', 'id_numero' => '106540352242999'], $canalWhats, $foraDoArMeta), 'número novo'));
+afirmar('sem conferir: número novo é recusado',
+    motivoParaNaoGravarSemConferir(['remetente' => '5511988882222', 'id_numero' => '106540352242922'], $canalWhats, $foraDoArMeta) !== null);
+
 afirmar('remetente: nome com ponto vai entre aspas', remetenteFormatado('E.E. Maria', 'a@b.test') === '"E.E. Maria" <a@b.test>');
 afirmar('remetente: nome simples sem aspas', remetenteFormatado('Escola Maria', 'a@b.test') === 'Escola Maria <a@b.test>');
 afirmar('remetente: sem nome, só o e-mail', remetenteFormatado(null, 'a@b.test') === 'a@b.test');
