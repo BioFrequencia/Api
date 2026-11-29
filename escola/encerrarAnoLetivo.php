@@ -11,7 +11,7 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * A gestão encerra o ano letivo (ver helpers/anoLetivo.php).
  *
  *   {
- *     ano_novo?: 2027,             (padrão: o seguinte ao ano a encerrar, ver escola/anoLetivo.php)
+ *     ano_novo?: 2027,             (só o seguinte ao ano a encerrar, ver escola/anoLetivo.php; é o padrão)
  *     turmas:   [{ id_sala, destino: "manter" | "concluiu" | "transferido" | "abandonou" | id_sala }],
  *     excecoes: [{ id_aluno, destino: ..., resultado?: "aprovado" | "reprovado" }]   (opcional)
  *     encerrar_turmas_vazias?: false   (true: encerra as turmas que tinham alunos e ficaram sem nenhum)
@@ -21,7 +21,8 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * Os destinos são turmas ATIVAS da escola. Quem sai não é apagado: some
  * das listas e do app, com o histórico guardado; a biometria dele é
  * apagada. Quem continua ganha a matrícula do ano novo. O mesmo ano não
- * pode ser encerrado duas vezes (409). Dá para trazer alguém de volta na
+ * pode ser encerrado duas vezes (409). Quem já está no ano novo (entrou
+ * em janeiro ou fevereiro, antes do encerramento) fica de fora. Dá para trazer alguém de volta na
  * ficha do aluno (user/situacaoAluno.php).
  *
  * encerrar_turmas_vazias é false por padrão: a turma da série inicial
@@ -40,21 +41,20 @@ if ($turmasPedidas === null || $excecoes === null) {
 }
 $encerrarVazias = ($dados['encerrar_turmas_vazias'] ?? false) === true;
 
-try {
-    $turmas = turmasComAlunosAtivos($conexao, $idEscola);
-    $anoEncerrado = anoLetivoEncerrado($conexao, $idEscola);
-} catch (PDOException $erro) {
-    enviarErro("Erro no servidor ao carregar as turmas.", 500, $erro);
+$anoEsperado = anoParaEncerrar(agoraNaEscola()) + 1;
+$anoNovo = $dados['ano_novo'] ?? $anoEsperado;
+if ($anoNovo !== $anoEsperado) {
+    enviarErro("Ano letivo novo inválido: agora o encerramento fecha " . ($anoEsperado - 1) . " e abre $anoEsperado.", 422);
 }
 
-$agora = agoraNaEscola();
-$anoAtual = (int) $agora->format('Y');
-$anoNovo = $dados['ano_novo'] ?? anoParaEncerrar($anoEncerrado, $agora) + 1;
-if (!is_int($anoNovo) || $anoNovo < $anoAtual || $anoNovo > $anoAtual + 1) {
-    enviarErro("Ano letivo novo inválido: use $anoAtual ou " . ($anoAtual + 1) . ".", 422);
-}
-if ($anoEncerrado !== null && $anoEncerrado >= $anoNovo - 1) {
-    enviarErro("O ano letivo de " . ($anoNovo - 1) . " já foi encerrado. Para corrigir um aluno, use a ficha dele.", 409);
+try {
+    $anoEncerrado = anoLetivoEncerrado($conexao, $idEscola);
+    if ($anoEncerrado !== null && $anoEncerrado >= $anoNovo - 1) {
+        enviarErro("O ano letivo de " . ($anoNovo - 1) . " já foi encerrado. Para corrigir um aluno, use a ficha dele.", 409);
+    }
+    $turmas = turmasComAlunosAtivos($conexao, $idEscola, $anoNovo);
+} catch (PDOException $erro) {
+    enviarErro("Erro no servidor ao carregar as turmas.", 500, $erro);
 }
 
 $alunosPorTurma = array_map(fn($turma) => array_column($turma['alunos'], 'id_aluno'), $turmas);

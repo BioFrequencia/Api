@@ -66,12 +66,16 @@ CREATE INDEX IF NOT EXISTS ix_matricula_aluno ON tb_matricula (id_aluno, inicio)
 CREATE INDEX IF NOT EXISTS ix_matricula_sala ON tb_matricula (id_sala);
 ALTER TABLE tb_matricula ENABLE ROW LEVEL SECURITY;
 
--- Datas no calendário da escola: os TIMESTAMP da API estão em UTC.
+-- Datas no calendário da escola: os TIMESTAMP da API estão em UTC. O
+-- aluno ativo fica no ano letivo em que está: o do calendário, ou o
+-- anterior se a migração rodar em janeiro ou fevereiro (o ano ainda não
+-- foi encerrado; ver anoParaEncerrar em helpers/anoLetivo.php).
 INSERT INTO tb_matricula (id_aluno, id_sala, ano_letivo, inicio, fim, resultado)
 SELECT a.id_aluno,
        a.id_sala,
        CASE WHEN a.situacao_aluno = 'ativo'
             THEN EXTRACT(YEAR FROM NOW() AT TIME ZONE 'America/Sao_Paulo')
+                 - CASE WHEN EXTRACT(MONTH FROM NOW() AT TIME ZONE 'America/Sao_Paulo') <= 2 THEN 1 ELSE 0 END
             ELSE EXTRACT(YEAR FROM COALESCE(a.saiu_em, NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')
        END::smallint,
        LEAST(

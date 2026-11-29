@@ -1150,9 +1150,10 @@ $agoraJan = new DateTimeImmutable('2027-01-15 10:00', new DateTimeZone('America/
 $agoraMar = new DateTimeImmutable('2027-03-15 10:00', new DateTimeZone('America/Sao_Paulo'));
 afirmar('ano letivo vigente: o do calendário, ou o seguinte ao último encerrado',
     anoLetivoVigente(null, $agoraDez) === 2026 && anoLetivoVigente(2026, $agoraDez) === 2027 && anoLetivoVigente(2025, $agoraJan) === 2027);
-afirmar('ano a encerrar: o corrente; em jan/fev, o anterior se ainda aberto',
-    anoParaEncerrar(null, $agoraDez) === 2026 && anoParaEncerrar(null, $agoraJan) === 2026
-    && anoParaEncerrar(2026, $agoraJan) === 2027 && anoParaEncerrar(null, $agoraMar) === 2027);
+afirmar('ano a encerrar: o corrente; em jan/fev, sempre o anterior',
+    anoParaEncerrar($agoraDez) === 2026 && anoParaEncerrar($agoraJan) === 2026 && anoParaEncerrar($agoraMar) === 2027
+    && anoParaEncerrar(new DateTimeImmutable('2027-02-28 23:59', new DateTimeZone('America/Sao_Paulo'))) === 2026
+    && anoParaEncerrar(new DateTimeImmutable('2027-03-01 00:00', new DateTimeZone('America/Sao_Paulo'))) === 2027);
 afirmar('lembrete do ano letivo: dezembro ou começo do ano com o anterior aberto, só com alunos ativos',
     lembreteDoAnoLetivo(null, true, $agoraDez) === 2026 && lembreteDoAnoLetivo(2026, true, $agoraDez) === null
     && lembreteDoAnoLetivo(2025, true, $agoraJan) === 2026 && lembreteDoAnoLetivo(2026, true, $agoraJan) === null
@@ -1178,8 +1179,15 @@ $turmasDaEscolaSugestao = [
 $sugestao = fn(string $nome) => sugestaoDeDestino(['id_sala' => 0, 'nome_sala' => $nome], $turmasDaEscolaSugestao)['destino'];
 afirmar('sugestão: próxima série com a mesma letra e do mesmo nível',
     $sugestao('6º A') === 2 && $sugestao('1ª Série A') === 5 && $sugestao('2ª Série A') === 6);
-afirmar('sugestão: última série do nível conclui (9º ano, 3ª série)', $sugestao('9º A') === 'concluiu' && $sugestao('3ª Série A') === 'concluiu');
-afirmar('sugestão: sem a turma seguinte, ou sem série no nome, a gestão escolhe',
+afirmar('sugestão: a 3ª série conclui', $sugestao('3ª Série A') === 'concluiu');
+afirmar('sugestão: do 9º ano para a 1ª série do Ensino Médio com a mesma letra', $sugestao('9º A') === 4
+    && str_starts_with(sugestaoDeDestino(['id_sala' => 3, 'nome_sala' => '9º A'], $turmasDaEscolaSugestao)['motivo'], 'Do 9º ano para a 1ª série do Ensino Médio'));
+$sugestao9B = sugestaoDeDestino(['id_sala' => 9, 'nome_sala' => '9º B'], $turmasDaEscolaSugestao);
+afirmar('sugestão: com Ensino Médio mas sem a 1ª série da mesma letra, a gestão escolhe',
+    $sugestao9B['destino'] === null && str_contains($sugestao9B['motivo'], 'Ensino Médio'));
+$soFundamental = [['id_sala' => 1, 'nome_sala' => '8º A'], ['id_sala' => 2, 'nome_sala' => '9º A']];
+afirmar('sugestão: escola sem Ensino Médio, o 9º ano conclui',
+    sugestaoDeDestino(['id_sala' => 2, 'nome_sala' => '9º A'], $soFundamental)['destino'] === 'concluiu');afirmar('sugestão: sem a turma seguinte, ou sem série no nome, a gestão escolhe',
     $sugestao('7º A') === null && $sugestao('8º B') === null && $sugestao('Sala Azul') === null
     && str_contains(sugestaoDeDestino(['id_sala' => 8, 'nome_sala' => 'Sala Azul'], $turmasDaEscolaSugestao)['motivo'], 'série'));
 afirmar('sugestão: escola que só escreve "1A", "2A", "3A": a última conclui',
@@ -1252,6 +1260,28 @@ afirmar('Meta: o ID é do mesmo número', interpretarNumeroMeta(200, json_encode
 afirmar('Meta: o ID é de outro número', interpretarNumeroMeta(200, json_encode(['display_phone_number' => '+55 11 98888-2222']), '5511999991111')['situacao'] === 'recusado');
 afirmar('Meta: token vencido (190) é explicado',
     str_contains(interpretarNumeroMeta(401, json_encode(['error' => ['code' => 190, 'message' => 'x']]), '5511999991111')['texto'], 'token'));
+
+// Sem conferência, só o remetente/número que a escola já tem é gravado.
+$foraDoAr = interpretarRemetentesBrevo(0, null, 'secretaria@escola.test');
+$chaveRestrita = interpretarDominiosResend(401, json_encode(['name' => 'restricted_api_key']), 'secretaria@escola.test');
+$emailGravado = ['remetente' => 'Secretaria@Escola.test', 'id_numero' => null];
+afirmar('sem conferir: remetente novo (escola sem canal) é recusado, tente de novo',
+    str_contains((string) motivoParaNaoGravarSemConferir(null, $canalEmail, $foraDoAr), 'alguns minutos'));
+afirmar('sem conferir: o remetente que a escola já tem é gravado de novo',
+    motivoParaNaoGravarSemConferir($emailGravado, $canalEmail, $foraDoAr) === null);
+afirmar('sem conferir: trocar para outro remetente é recusado',
+    motivoParaNaoGravarSemConferir(['remetente' => 'outro@escola.test', 'id_numero' => null], $canalEmail, $foraDoAr) !== null);
+afirmar('sem conferir: chave do Resend só de envio pede uma com acesso total',
+    str_contains((string) motivoParaNaoGravarSemConferir(null, ['provedor' => 'resend'] + $canalEmail, $chaveRestrita), 'acesso total'));
+afirmar('conferido (ok ou recusado) não passa por essa regra',
+    motivoParaNaoGravarSemConferir(null, $canalEmail, ['situacao' => 'ok', 'texto' => '']) === null);
+$foraDoArMeta = interpretarNumeroMeta(0, null, '5511999991111');
+afirmar('sem conferir: o número que a escola já tem é gravado de novo',
+    motivoParaNaoGravarSemConferir(['remetente' => '5511999991111', 'id_numero' => '106540352242922'], $canalWhats, $foraDoArMeta) === null);
+afirmar('sem conferir: o mesmo número com outro ID da Meta é recusado',
+    str_contains((string) motivoParaNaoGravarSemConferir(['remetente' => '5511999991111', 'id_numero' => '106540352242999'], $canalWhats, $foraDoArMeta), 'número novo'));
+afirmar('sem conferir: número novo é recusado',
+    motivoParaNaoGravarSemConferir(['remetente' => '5511988882222', 'id_numero' => '106540352242922'], $canalWhats, $foraDoArMeta) !== null);
 
 afirmar('remetente: nome com ponto vai entre aspas', remetenteFormatado('E.E. Maria', 'a@b.test') === '"E.E. Maria" <a@b.test>');
 afirmar('remetente: nome simples sem aspas', remetenteFormatado('Escola Maria', 'a@b.test') === 'Escola Maria <a@b.test>');

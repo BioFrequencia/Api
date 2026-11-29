@@ -24,6 +24,8 @@ require_once __DIR__ . '/validacao.php';
  *  - ao salvar, o provedor confere a configuração sem mandar mensagem
  *    (Brevo: o remetente está ativo na conta; Resend: o domínio está
  *    verificado; Meta: o ID é desse número) e a tela tem um envio de teste;
+ *    sem conferência, só o remetente/número que a escola já tem é salvo de
+ *    novo (um novo ficaria reservado sem prova de que é dela);
  *  - sem canal da escola, vale o do sistema (EMAIL_*, WHATSAPP_*) e, sem
  *    ele, a mensagem fica pendente (no WhatsApp, com o link wa.me).
  *
@@ -233,7 +235,8 @@ function interpretarDominiosResend(int $status, ?string $resposta, string $remet
     if ($status === 401 || $status === 403) {
         $corpo = json_decode($resposta, true);
         if (is_array($corpo) && ($corpo['name'] ?? '') === 'restricted_api_key') {
-            return ['situacao' => 'inconclusivo', 'texto' => "A chave do Resend é só de envio e não deixa conferir o domínio $dominio. A configuração foi guardada: confira com o envio de teste."];
+            return ['situacao' => 'inconclusivo', 'chave_restrita' => true,
+                'texto' => "A chave do Resend é só de envio e não deixa conferir o domínio $dominio. A configuração foi guardada: confira com o envio de teste."];
         }
         return ['situacao' => 'recusado', 'texto' => 'O Resend recusou a chave de API: confira se copiou a chave inteira (re_...).'];
     }
@@ -273,6 +276,37 @@ function interpretarNumeroMeta(int $status, ?string $resposta, string $numero): 
     }
     $nome = trim((string) ($corpo['verified_name'] ?? ''));
     return ['situacao' => 'ok', 'texto' => 'A Meta confirmou o número' . ($nome !== '' ? " ($nome)" : '') . '.'];
+}
+
+/**
+ * O canal traz um remetente (ou número/ID da Meta) que esta escola ainda não
+ * tem gravado? Função pura. $atual: o canal gravado da escola ou null.
+ */
+function canalComIdentidadeNova(?array $atual, array $canal): bool {
+    if ($atual === null || mb_strtolower((string) $atual['remetente']) !== $canal['remetente']) {
+        return true;
+    }
+    return $canal['canal'] === 'whatsapp' && (string) $atual['id_numero'] !== $canal['id_numero'];
+}
+
+/**
+ * Sem conferência, um remetente ou número novo não é gravado: ficaria
+ * reservado para a escola (índices únicos da migração 015) e poderia
+ * bloquear o dono de verdade em outra escola. O já gravado pode ser salvo
+ * de novo sem conferir. null quando pode gravar. Função pura.
+ */
+function motivoParaNaoGravarSemConferir(?array $atual, array $canal, array $conferencia): ?string {
+    if ($conferencia['situacao'] !== 'inconclusivo' || !canalComIdentidadeNova($atual, $canal)) {
+        return null;
+    }
+    if (($conferencia['chave_restrita'] ?? false) === true) {
+        return 'A chave do Resend é só de envio e não deixa conferir o domínio. Para cadastrar um remetente novo, '
+            . 'crie no Resend uma chave com acesso total (Full access), cole aqui e salve de novo.';
+    }
+    $provedor = match ($canal['provedor']) { 'brevo' => 'a Brevo', 'resend' => 'o Resend', default => 'a Meta' };
+    return $canal['canal'] === 'email'
+        ? "Não deu para conferir o remetente com $provedor agora. Um remetente novo só é salvo depois de conferido: tente de novo daqui a alguns minutos."
+        : "Não deu para conferir o número com $provedor agora. Um número novo só é salvo depois de conferido: tente de novo daqui a alguns minutos.";
 }
 
 /** GET com timeout curto; [status, corpo ou null]. */

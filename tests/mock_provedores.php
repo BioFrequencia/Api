@@ -22,7 +22,9 @@ header('Content-Type: application/json');
  * PROVEDORES_FALSOS_URL=http://.../provedor e chama /provedor/brevo/...,
  * /provedor/resend/... e /provedor/meta/... como chamaria a Brevo, o Resend
  * e a Meta. Chaves terminadas em "invalida" são recusadas; tokens da Meta
- * terminados em "vencido" dão o erro 190.
+ * terminados em "vencido" dão o erro 190; chaves da Brevo terminadas em
+ * "foradoar" simulam o provedor fora do ar (HTTP 503) e chaves do Resend
+ * terminadas em "restrita", uma chave só de envio (restricted_api_key).
  */
 if (str_starts_with($caminho, '/provedor/')) {
     $logEmail = getenv('EMAIL_LOG') ?: sys_get_temp_dir() . '/email.log';
@@ -36,6 +38,11 @@ if (str_starts_with($caminho, '/provedor/')) {
             echo json_encode(['code' => 'unauthorized', 'message' => 'Key not found']);
             return;
         }
+        if (str_ends_with((string) ($_SERVER['HTTP_API_KEY'] ?? ''), 'foradoar')) {
+            http_response_code(503);
+            echo json_encode(['message' => 'Service unavailable']);
+            return;
+        }
         echo json_encode(['senders' => [
             ['id' => 1, 'name' => 'Escola 1', 'email' => 'secretaria@escola1.test', 'active' => true],
             ['id' => 2, 'name' => 'Pendente', 'email' => 'pendente@escola1.test', 'active' => false],
@@ -44,6 +51,11 @@ if (str_starts_with($caminho, '/provedor/')) {
         return;
     }
     if ($caminho === '/provedor/resend/domains') {
+        if (str_ends_with($bearer, 'restrita')) {
+            http_response_code(401);
+            echo json_encode(['statusCode' => 401, 'name' => 'restricted_api_key', 'message' => 'This API key is restricted to only send emails']);
+            return;
+        }
         echo json_encode(['data' => [['name' => 'escola2.test', 'status' => 'verified']]]);
         return;
     }

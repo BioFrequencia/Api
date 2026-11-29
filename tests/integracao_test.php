@@ -2020,9 +2020,11 @@ $abasOc = [];
 $cabecalhoOc = [];
 $alunosDoModelo = [];
 $formulaNome = '';
+$instrucoesOc = '';
 try {
     $lido = \PhpOffice\PhpSpreadsheet\IOFactory::load($modeloOc);
     $abasOc = $lido->getSheetNames();
+    $instrucoesOc = implode("\n", array_column($lido->getSheetByName('Instruções')->toArray(), 0));
     $cabecalhoOc = $lido->getSheetByName('Ocorrências')->rangeToArray('A1:J1')[0];
     $formulaNome = (string) $lido->getSheetByName('Ocorrências')->getCell('B2')->getValue();
     foreach (array_slice($lido->getSheetByName('Alunos')->toArray(), 1) as $linhaDoModelo) {
@@ -2038,6 +2040,8 @@ verificar('ocorrências: o modelo tem as colunas do pedido e busca o nome pelo c
     && str_contains($formulaNome, 'VLOOKUP'), json_encode($cabecalhoOc) . ' ' . $formulaNome);
 verificar('ocorrências: a aba Alunos traz o código de cada aluno da escola, e só dela', ($alunosDoModelo[$paula] ?? '') === 'PAULA PLANILHA'
     && ($alunosDoModelo[$tina] ?? '') === 'TINA TRÊS' && !isset($alunosDoModelo[$zeca]), json_encode($alunosDoModelo));
+verificar('ocorrências: as instruções dizem que uma linha com erro bloqueia a planilha inteira',
+    str_contains($instrucoesOc, 'bloqueia a planilha inteira') && !str_contains($instrucoesOc, 'não entram'), $instrucoesOc);
 verificar('ocorrências: o modelo pede login', enviarPlanilha('registro/modeloImportacao.php', null, null)['status'] === 401);
 
 $r = enviarPlanilha('registro/previaImportacao.php', $importacao, $tImporta);
@@ -2749,6 +2753,22 @@ $r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 
 verificar('chave recusada pela Brevo: 422', $r['status'] === 422 && str_contains($r['texto'], 'chave'), $r['texto']);
 $r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'secretaria@escola2.test', 'credencial' => $chaveEscola2], $tGestao2);
 verificar('a escola 2 cadastra o próprio e-mail', $r['status'] === 200, $r['texto']);
+// Sem conferência, remetente novo não é gravado (ficaria reservado para a escola sem prova de que é dela).
+$remetenteDaEscola2 = fn() => valor("SELECT remetente FROM tb_canal_envio WHERE id_escola = ? AND canal = 'email'", [$escola2]);
+$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'avisos@escola2.test', 'credencial' => $chaveEscola2 . 'foradoar'], $tGestao2);
+verificar('Brevo fora do ar com remetente novo: 422 (tente de novo), o remetente gravado não muda', $r['status'] === 422
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'alguns minutos') && $remetenteDaEscola2() === 'secretaria@escola2.test', $r['texto']);
+$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'resend', 'remetente' => 'avisos@escola2.test',
+    'credencial' => 're_chave-so-de-envio-' . bin2hex(random_bytes(8)) . 'restrita'], $tGestao2);
+verificar('chave do Resend só de envio com remetente novo: 422 pedindo chave com acesso total, nada reservado', $r['status'] === 422
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'acesso total') && $remetenteDaEscola2() === 'secretaria@escola2.test'
+    && (int) valor("SELECT COUNT(*) FROM tb_canal_envio WHERE remetente = 'avisos@escola2.test'") === 0, $r['texto']);
+$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'secretaria@escola2.test', 'credencial' => $chaveEscola2 . 'foradoar'], $tGestao2);
+verificar('o remetente que a escola já tem, com a Brevo fora do ar: salvo sem conferir', $r['status'] === 200
+    && ($r['json']['dados']['conferencia']['situacao'] ?? '') === 'inconclusivo'
+    && array_key_exists('verificado_em', $r['json']['dados']['canal'] ?? []) && $r['json']['dados']['canal']['verificado_em'] === null, $r['texto']);
+verificar('a escola 2 volta para a chave dela (conferida)', post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo',
+    'remetente' => 'secretaria@escola2.test', 'credencial' => $chaveEscola2], $tGestao2)['status'] === 200);
 
 $antesE = count(emailsPara('resp.e@exemplo.test'));
 $r = post('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá, {responsavel}. Teste do canal da escola.',
@@ -2932,12 +2952,22 @@ verificar('excluir a turma criada por engano', $r['status'] === 200 && (int) val
 verificar('excluir turma de outra escola: 404', post('escola/excluirTurma.php', ['id_sala' => $sala8], $t3)['status'] === 404);
 
 // Fim do ano: sugestão, repetente, formando, turma que fica vazia e ano que não encerra duas vezes.
+$anoNovoHelen = (int) (post('escola/anoLetivo.php', [], $t3)['json']['dados']['ano_novo'] ?? 0);
+// Hugo entrou depois da virada do calendário (encerramento atrasado, em janeiro): já está no ano novo.
+$hugo = $alunoCiclo($sala6c, 'Hugo Chegou Depois');
+sql("UPDATE tb_matricula SET ano_letivo = ? WHERE id_aluno = ? AND fim IS NULL", [$anoNovoHelen, $hugo]);
 $r = post('escola/anoLetivo.php', [], $t3);
 $telaAno = array_column($r['json']['dados']['turmas'] ?? [], null, 'id_sala');
 verificar('a tela do fim do ano sugere 6º C -> 7º C e 9º C conclui', $r['status'] === 200
     && ($telaAno[$sala6c]['sugestao']['destino'] ?? null) === $sala7c && ($telaAno[$sala9c]['sugestao']['destino'] ?? null) === 'concluiu'
-    && is_int($r['json']['dados']['ano_novo'] ?? null) && array_key_exists('lembrete', $r['json']['dados'] ?? []), $r['texto']);
-$anoNovoHelen = (int) ($r['json']['dados']['ano_novo'] ?? 0);
+    && ($r['json']['dados']['ano_novo'] ?? null) === $anoNovoHelen && ($r['json']['dados']['ano_a_encerrar'] ?? null) === $anoNovoHelen - 1
+    && array_key_exists('lembrete', $r['json']['dados'] ?? []), $r['texto']);
+verificar('quem já está no ano novo não aparece na tela do fim do ano', $hugo > 0
+    && in_array($beto, array_column($telaAno[$sala6c]['alunos'] ?? [], 'id_aluno'), true)
+    && !in_array($hugo, array_column($telaAno[$sala6c]['alunos'] ?? [], 'id_aluno'), true), $telaAno[$sala6c] ?? $r['texto']);
+$r = post('escola/encerrarAnoLetivo.php', ['ano_novo' => $anoNovoHelen - 1, 'turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c]]], $t3);
+verificar('o ano novo não é livre: só o seguinte ao ano a encerrar (422)', $r['status'] === 422
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'Ano letivo novo inválido'), $r['texto']);
 $r = post('escola/encerrarAnoLetivo.php', [
     'turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c], ['id_sala' => $sala9c, 'destino' => 'concluiu']],
     'excecoes' => [['id_aluno' => $beto, 'destino' => 'manter', 'resultado' => 'reprovado']],
@@ -2958,6 +2988,10 @@ verificar('matrículas: Beto "reprovado" e de novo no 6º C no ano novo; Ana "ap
     && valor("SELECT resultado FROM tb_matricula WHERE id_aluno = ? AND fim IS NOT NULL ORDER BY id_matricula DESC LIMIT 1", [$ana]) === 'aprovado'
     && valor("SELECT resultado FROM tb_matricula WHERE id_aluno = ?", [$caio]) === 'concluiu');
 verificar('a escola guarda o ano encerrado', (int) valor("SELECT ano_letivo_encerrado FROM tb_configuracao_escola WHERE id_escola = ?", [$idHelen]) === $anoNovoHelen - 1);
+verificar('o encerramento não mexe em quem já estava no ano novo: Hugo no 6º C, só com a matrícula do ano novo',
+    (int) valor("SELECT id_sala FROM tb_aluno WHERE id_aluno = ?", [$hugo]) === $sala6c
+    && valor("SELECT string_agg(id_sala || ':' || ano_letivo || ':' || (fim IS NULL), ',') FROM tb_matricula WHERE id_aluno = ?", [$hugo])
+        === "$sala6c:$anoNovoHelen:true");
 $r = post('escola/encerrarAnoLetivo.php', ['ano_novo' => $anoNovoHelen, 'turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c]]], $t3);
 verificar('o mesmo ano não encerra duas vezes: 409 (ninguém sobe duas séries)', $r['status'] === 409
     && (int) valor("SELECT id_sala FROM tb_aluno WHERE id_aluno = ?", [$beto]) === $sala6c, $r['texto']);

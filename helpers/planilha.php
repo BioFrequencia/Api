@@ -415,7 +415,7 @@ function modeloDeOcorrencias(array $alunos, string $hojeLocal): Spreadsheet {
         ['O que acontece na importação', true],
         ['Aluno que a escola ainda não tem: escreva o nome completo e a turma (sem o código), aqui ou numa linha nova da aba Alunos. Ele é cadastrado na importação, sem data de nascimento; a entrada atrasada ou saída antecipada é opcional. A turma precisa já estar cadastrada no sistema, com o horário (a planilha não cria turma).', false],
         ['O que já está registrado no sistema (mesmo aluno, mesmo dia e mesmo tipo) fica como está - importar de novo não duplica.', false],
-        ['Linhas com erro aparecem na prévia com o motivo e não entram; as outras entram juntas, de uma vez.', false],
+        ['Linhas com erro aparecem na prévia com o motivo. Qualquer linha com erro bloqueia a planilha inteira: nada é importado até corrigir e enviar de novo. Sem erros, tudo entra junto, de uma vez.', false],
         ['Os responsáveis não recebem um aviso por registro importado (chegaria atrasado). O aviso de quando o aluno passa do limite da escola continua valendo.', false],
         ['', false],
         ['Alunos', true],

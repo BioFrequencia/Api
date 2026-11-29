@@ -8,7 +8,8 @@ require_once __DIR__ . '/tempo.php';
  * alunos dela - passam para outra turma, saem da escola ou ficam onde
  * estão - e abre exceções aluno a aluno (quem repetiu, quem foi
  * transferido). A tela já vem preenchida com uma sugestão (a próxima série
- * com a mesma letra, ou "concluiu" na última série), mas nada acontece sem
+ * com a mesma letra - do 9º ano, a 1ª série do Ensino Médio, se a escola
+ * tem -, ou "concluiu" na última série), mas nada acontece sem
  * a gestão confirmar: o sistema nunca move, retira ou apaga aluno sozinho.
  *
  * Quem sai NÃO é apagado: fica com situacao_aluno 'concluiu',
@@ -54,12 +55,12 @@ function anoLetivoVigente(?int $anoEncerrado, DateTimeImmutable $agoraLocal): in
 
 /**
  * Que ano o encerramento fecha: o do calendário; em janeiro e fevereiro,
- * o anterior, se ele ainda não foi encerrado. Função pura.
+ * sempre o anterior (as aulas do ano corrente ainda não começaram). Se
+ * esse ano já foi encerrado, não há outro para encerrar (409). Função pura.
  */
-function anoParaEncerrar(?int $anoEncerrado, DateTimeImmutable $agoraLocal): int {
+function anoParaEncerrar(DateTimeImmutable $agoraLocal): int {
     $ano = (int) $agoraLocal->format('Y');
-    $mes = (int) $agoraLocal->format('n');
-    return $mes <= 2 && ($anoEncerrado ?? 0) < $ano - 1 ? $ano - 1 : $ano;
+    return (int) $agoraLocal->format('n') <= 2 ? $ano - 1 : $ano;
 }
 
 /**
@@ -127,8 +128,9 @@ function serieDaTurma(string $nome): ?array {
 
 /**
  * O que a tela do fim do ano sugere para uma turma: a turma da série
- * seguinte com a mesma letra (entre as turmas ATIVAS da escola), ou
- * "concluiu" na última série da escola, ou null quando não dá para saber.
+ * seguinte com a mesma letra (entre as turmas ATIVAS da escola; do 9º ano,
+ * a 1ª série do Ensino Médio), ou "concluiu" na última série da escola, ou
+ * null quando não dá para saber.
  * É só o preenchimento inicial: a gestão confirma. Função pura.
  *
  * @param array $turma  {id_sala, nome_sala}
@@ -156,6 +158,22 @@ function sugestaoDeDestino(array $turma, array $turmas): array {
     if ($seguinte !== null) {
         return ['destino' => (int) $seguinte['id_sala'], 'motivo' => "Próxima série: {$seguinte['nome_sala']}."];
     }
+    if ($atual['nivel'] === 'EF' && $atual['serie'] === 9) {
+        $temEnsinoMedio = false;
+        foreach ($turmas as $outra) {
+            $lida = serieDaTurma((string) $outra['nome_sala']);
+            if (($lida['nivel'] ?? null) !== 'EM') {
+                continue;
+            }
+            $temEnsinoMedio = true;
+            if ($lida['serie'] === 1 && $lida['letra'] === $atual['letra']) {
+                return ['destino' => (int) $outra['id_sala'], 'motivo' => "Do 9º ano para a 1ª série do Ensino Médio: {$outra['nome_sala']}."];
+            }
+        }
+        if ($temEnsinoMedio) {
+            return ['destino' => null, 'motivo' => 'A escola tem Ensino Médio, mas não a 1ª série com a mesma letra: escolha o destino (a turma da 1ª série, ou "concluiu" para quem sai da escola).'];
+        }
+    }
     $ultima = match ($atual['nivel']) {
         'EF' => $atual['serie'] === 9,
         'EM' => $atual['serie'] === 3,
@@ -163,7 +181,7 @@ function sugestaoDeDestino(array $turma, array $turmas): array {
     };
     if ($ultima) {
         return ['destino' => 'concluiu', 'motivo' => $atual['nivel'] === 'EF'
-            ? 'Último ano do Ensino Fundamental: confira quem continua na escola.'
+            ? 'Último ano do Ensino Fundamental e a escola não tem Ensino Médio: os alunos concluem.'
             : 'Última série da escola: os alunos concluem.'];
     }
     return ['destino' => null, 'motivo' => 'A escola não tem a turma da série seguinte com a mesma letra: escolha o destino.'];
@@ -264,16 +282,22 @@ function planoDoEncerramento(array $alunosPorTurma, array $turmas, array $exceco
 /**
  * Turmas ATIVAS da escola com os alunos ativos de cada uma (para a tela e
  * para o plano): [id_sala => ['id_sala', 'nome_sala', 'periodo_sala', 'alunos' => [{id_aluno, nome_aluno}]]].
+ *
+ * Com $anoNovo, deixa de fora quem já está no ano novo (matrícula aberta
+ * com ano_letivo >= $anoNovo): quem entrou em janeiro ou fevereiro, antes
+ * de a gestão encerrar o ano anterior, não tem esse ano para encerrar.
  */
-function turmasComAlunosAtivos(PDO $conexao, int $idEscola): array {
+function turmasComAlunosAtivos(PDO $conexao, int $idEscola, ?int $anoNovo = null): array {
     $stmt = $conexao->prepare("
         SELECT s.id_sala, s.nome_sala, s.periodo_sala, a.id_aluno, a.nome_aluno
         FROM tb_sala s
         LEFT JOIN tb_aluno a ON a.id_sala = s.id_sala AND a.situacao_aluno = 'ativo'
+            AND (?::int IS NULL OR NOT EXISTS (
+                SELECT 1 FROM tb_matricula m WHERE m.id_aluno = a.id_aluno AND m.fim IS NULL AND m.ano_letivo >= ?::int))
         WHERE s.id_escola = ? AND s.situacao_sala = 'ativa'
         ORDER BY s.nome_sala, s.id_sala, a.nome_aluno, a.id_aluno
     ");
-    $stmt->execute([$idEscola]);
+    $stmt->execute([$anoNovo, $anoNovo, $idEscola]);
     $turmas = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $linha) {
         $idSala = (int) $linha['id_sala'];
@@ -404,7 +428,8 @@ function apagarBiometriaDe(PDO $conexao, array $idsAlunos): int {
  * 3º A ao mesmo tempo não empurram ninguém duas vezes). Com
  * $encerrarVazias, as turmas que TINHAM alunos e ficaram sem nenhum são
  * encerradas (as que já estavam vazias, como as criadas para o ano novo,
- * ficam como estão). Por fim, grava o ano encerrado (anoNovo - 1).
+ * ficam como estão). Por fim, grava o ano encerrado (anoNovo - 1). Quem
+ * já tem a matrícula aberta no ano novo fica como está.
  *
  * A escola fica travada durante a gravação e o ano é conferido de novo
  * lá dentro: se outra requisição já encerrou o mesmo ano, nada muda e sai
@@ -424,6 +449,10 @@ function aplicarEncerramento(
             $conexao->rollBack();
             throw new AnoLetivoJaEncerrado($jaEncerrado);
         }
+        // Quem já está no ano novo (matrícula aberta nele) não tem o ano anterior para encerrar.
+        $noAnoNovo = $conexao->prepare("SELECT id_aluno FROM tb_matricula WHERE fim IS NULL AND ano_letivo >= ? AND id_aluno = ANY(?::int[])");
+        $noAnoNovo->execute([$anoNovo, '{' . implode(',', array_map('intval', array_merge(...array_values($alunosPorTurma)))) . '}']);
+        $jaNoAnoNovo = array_flip(array_map('intval', $noAnoNovo->fetchAll(PDO::FETCH_COLUMN)));
         $mover = $conexao->prepare("UPDATE tb_aluno SET id_sala = ? WHERE id_aluno = ? AND situacao_aluno = 'ativo'");
         $sair = $conexao->prepare("UPDATE tb_aluno SET situacao_aluno = ?, saiu_em = NOW() WHERE id_aluno = ? AND situacao_aluno = 'ativo'");
         $movidos = 0;
@@ -431,6 +460,9 @@ function aplicarEncerramento(
         foreach ($alunosPorTurma as $idSala => $alunos) {
             foreach ($alunos as $idAluno) {
                 $idAluno = (int) $idAluno;
+                if (isset($jaNoAnoNovo[$idAluno])) {
+                    continue;
+                }
                 if (isset($plano['sair'][$idAluno])) {
                     $sair->execute([$plano['sair'][$idAluno], $idAluno]);
                     if ($sair->rowCount() > 0) {
