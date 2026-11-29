@@ -8,6 +8,7 @@
 
 require_once __DIR__ . '/importacaoOcorrencias.php';
 require_once __DIR__ . '/registroEvento.php';
+require_once __DIR__ . '/anoLetivo.php';
 
 /** Alunos da escola, por turma e nome: id => ['nome', 'turma', 'periodo', 'inicio', 'fim']. */
 function alunosDaEscolaParaOcorrencias(PDO $conexao, int $idEscola): array {
@@ -29,6 +30,7 @@ function alunosDaEscolaParaOcorrencias(PDO $conexao, int $idEscola): array {
             'periodo' => $linha['periodo_sala'],
             'inicio' => $linha['inicio'],
             'fim' => $linha['fim'],
+            'encerrada' => in_array($linha['encerrada'], [true, 't', 'true', 1, '1'], true),
         ];
     }
     return $alunos;
@@ -37,7 +39,8 @@ function alunosDaEscolaParaOcorrencias(PDO $conexao, int $idEscola): array {
 /** Turmas da escola, também as sem aluno: chaveDeNome => ['id_sala', 'nome', 'periodo', 'inicio', 'fim']. */
 function turmasDaEscolaParaOcorrencias(PDO $conexao, int $idEscola): array {
     $busca = $conexao->prepare("
-        SELECT id_sala, nome_sala, periodo_sala, to_char(horario_inicio, 'HH24:MI') AS inicio, to_char(horario_fim, 'HH24:MI') AS fim
+        SELECT id_sala, nome_sala, periodo_sala, to_char(horario_inicio, 'HH24:MI') AS inicio, to_char(horario_fim, 'HH24:MI') AS fim,
+               situacao_sala = 'encerrada' AS encerrada
         FROM tb_sala WHERE id_escola = ? ORDER BY nome_sala, id_sala
     ");
     $busca->execute([$idEscola]);
@@ -49,6 +52,7 @@ function turmasDaEscolaParaOcorrencias(PDO $conexao, int $idEscola): array {
             'periodo' => $linha['periodo_sala'],
             'inicio' => $linha['inicio'],
             'fim' => $linha['fim'],
+            'encerrada' => in_array($linha['encerrada'], [true, 't', 'true', 1, '1'], true),
         ];
     }
     return $turmas;
@@ -122,9 +126,12 @@ function gravarOcorrenciasImportadas(PDO $conexao, int $idEscola, int $idCoorden
     $novoAluno = $conexao->prepare("
         INSERT INTO tb_aluno (nome_aluno, id_sala, dta_nasc_aluno, genero_aluno) VALUES (?, ?, NULL, 'Indefinido') RETURNING id_aluno
     ");
+    $anoLetivo = anoLetivoVigente(anoLetivoEncerrado($conexao, $idEscola), agoraNaEscola());
     foreach ($previa['alunos_novos'] ?? [] as $aluno) {
-        $novoAluno->execute([mb_substr($aluno['nome'], 0, 150), $idDaTurma[$aluno['turma']]]);
-        $idDoAlunoNovo[$aluno['chave']] = (int) $novoAluno->fetchColumn();
+        $novoAluno->execute([mb_substr(nomeDeAlunoPadronizado($aluno['nome']), 0, 150), $idDaTurma[$aluno['turma']]]);
+        $idNovo = (int) $novoAluno->fetchColumn();
+        abrirMatricula($conexao, $idNovo, (int) $idDaTurma[$aluno['turma']], $anoLetivo, $idCoordenacao);
+        $idDoAlunoNovo[$aluno['chave']] = $idNovo;
         $resultado['alunos_criados']++;
     }
 

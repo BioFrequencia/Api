@@ -7,6 +7,7 @@
  */
 
 require_once __DIR__ . '/importacao.php';
+require_once __DIR__ . '/anoLetivo.php';
 
 /** "?, ?, ?" para uma lista de valores (a lista nunca é vazia aqui). */
 function marcadores(array $valores): string {
@@ -22,10 +23,12 @@ function marcadores(array $valores): string {
 function dadosDaEscolaParaImportacao(PDO $conexao, int $idEscola, array $abas): array {
     $escola = ['turmas' => [], 'alunos' => [], 'responsaveis' => [], 'telefones' => [], 'emails' => []];
 
-    $turmas = $conexao->prepare("SELECT id_sala, nome_sala FROM tb_sala WHERE id_escola = ?");
+    $turmas = $conexao->prepare("SELECT id_sala, nome_sala, situacao_sala FROM tb_sala WHERE id_escola = ?");
     $turmas->execute([$idEscola]);
     foreach ($turmas->fetchAll(PDO::FETCH_ASSOC) as $turma) {
-        $escola['turmas'][chaveDeNome($turma['nome_sala'])] = ['id_sala' => (int) $turma['id_sala'], 'nome_sala' => $turma['nome_sala']];
+        $escola['turmas'][chaveDeNome($turma['nome_sala'])] = [
+            'id_sala' => (int) $turma['id_sala'], 'nome_sala' => $turma['nome_sala'], 'encerrada' => $turma['situacao_sala'] === 'encerrada',
+        ];
     }
 
     $alunos = $conexao->prepare("
@@ -107,7 +110,7 @@ function dadosDaEscolaParaImportacao(PDO $conexao, int $idEscola, array $abas): 
  * Quem chama abre a transação (e trava a escola) antes de montar a
  * prévia; aqui só se grava. Devolve o que foi criado.
  */
-function gravarImportacao(PDO $conexao, int $idEscola, array $previa, array $turmasDaEscola): array {
+function gravarImportacao(PDO $conexao, int $idEscola, array $previa, array $turmasDaEscola, ?int $idCoordenacao = null): array {
     $resultado = ['turmas_criadas' => 0, 'alunos_criados' => 0, 'alunos_completados' => 0, 'responsaveis_criados' => 0, 'vinculos_criados' => 0];
     $idDaTurma = [];
     foreach ($turmasDaEscola as $chave => $turma) {
@@ -141,14 +144,17 @@ function gravarImportacao(PDO $conexao, int $idEscola, array $previa, array $tur
         UPDATE tb_aluno SET dta_nasc_aluno = ?, genero_aluno = ? WHERE id_aluno = ? AND dta_nasc_aluno IS NULL
     ");
     $responsavelDoCpf = [];
+    $anoLetivo = anoLetivoVigente(anoLetivoEncerrado($conexao, $idEscola), agoraNaEscola());
     foreach ($previa['alunos'] as $aluno) {
         if ($aluno['situacao'] === 'completar') {
             $completaAluno->execute([$aluno['nascimento'], $aluno['genero'], $aluno['id_aluno']]);
             $idAluno = (int) $aluno['id_aluno'];
             $resultado['alunos_completados'] += $completaAluno->rowCount();
         } elseif ($aluno['situacao'] === 'novo') {
-            $novoAluno->execute([$aluno['nome'], $idDaTurma[chaveDeNome($aluno['turma'])], $aluno['nascimento'], $aluno['genero']]);
+            $idSalaDoAluno = $idDaTurma[chaveDeNome($aluno['turma'])];
+            $novoAluno->execute([nomeDeAlunoPadronizado($aluno['nome']), $idSalaDoAluno, $aluno['nascimento'], $aluno['genero']]);
             $idAluno = (int) $novoAluno->fetchColumn();
+            abrirMatricula($conexao, $idAluno, (int) $idSalaDoAluno, $anoLetivo, $idCoordenacao);
             $resultado['alunos_criados']++;
         } else {
             continue;

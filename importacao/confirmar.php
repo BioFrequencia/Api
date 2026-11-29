@@ -55,7 +55,7 @@ try {
         $conexao->rollBack();
         enviarErro("Nada novo para cadastrar: tudo o que é válido nesta planilha a escola já tem.", 422, null, ['resumo' => $previa['resumo']]);
     }
-    $resultado = gravarImportacao($conexao, $idEscola, $previa, $escola['turmas']);
+    $resultado = gravarImportacao($conexao, $idEscola, $previa, $escola['turmas'], (int) $idCoordenacao);
     $conexao->commit();
 } catch (PDOException $erro) {
     if ($conexao->inTransaction()) {
