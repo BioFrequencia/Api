@@ -8,7 +8,8 @@ require_once __DIR__ . '/tempo.php';
  * alunos dela - passam para outra turma, saem da escola ou ficam onde
  * estão - e abre exceções aluno a aluno (quem repetiu, quem foi
  * transferido). A tela já vem preenchida com uma sugestão (a próxima série
- * com a mesma letra, ou "concluiu" na última série), mas nada acontece sem
+ * com a mesma letra - do 9º ano, a 1ª série do Ensino Médio, se a escola
+ * tem -, ou "concluiu" na última série), mas nada acontece sem
  * a gestão confirmar: o sistema nunca move, retira ou apaga aluno sozinho.
  *
  * Quem sai NÃO é apagado: fica com situacao_aluno 'concluiu',
@@ -127,8 +128,9 @@ function serieDaTurma(string $nome): ?array {
 
 /**
  * O que a tela do fim do ano sugere para uma turma: a turma da série
- * seguinte com a mesma letra (entre as turmas ATIVAS da escola), ou
- * "concluiu" na última série da escola, ou null quando não dá para saber.
+ * seguinte com a mesma letra (entre as turmas ATIVAS da escola; do 9º ano,
+ * a 1ª série do Ensino Médio), ou "concluiu" na última série da escola, ou
+ * null quando não dá para saber.
  * É só o preenchimento inicial: a gestão confirma. Função pura.
  *
  * @param array $turma  {id_sala, nome_sala}
@@ -156,6 +158,22 @@ function sugestaoDeDestino(array $turma, array $turmas): array {
     if ($seguinte !== null) {
         return ['destino' => (int) $seguinte['id_sala'], 'motivo' => "Próxima série: {$seguinte['nome_sala']}."];
     }
+    if ($atual['nivel'] === 'EF' && $atual['serie'] === 9) {
+        $temEnsinoMedio = false;
+        foreach ($turmas as $outra) {
+            $lida = serieDaTurma((string) $outra['nome_sala']);
+            if (($lida['nivel'] ?? null) !== 'EM') {
+                continue;
+            }
+            $temEnsinoMedio = true;
+            if ($lida['serie'] === 1 && $lida['letra'] === $atual['letra']) {
+                return ['destino' => (int) $outra['id_sala'], 'motivo' => "Do 9º ano para a 1ª série do Ensino Médio: {$outra['nome_sala']}."];
+            }
+        }
+        if ($temEnsinoMedio) {
+            return ['destino' => null, 'motivo' => 'A escola tem Ensino Médio, mas não a 1ª série com a mesma letra: escolha o destino (a turma da 1ª série, ou "concluiu" para quem sai da escola).'];
+        }
+    }
     $ultima = match ($atual['nivel']) {
         'EF' => $atual['serie'] === 9,
         'EM' => $atual['serie'] === 3,
@@ -163,7 +181,7 @@ function sugestaoDeDestino(array $turma, array $turmas): array {
     };
     if ($ultima) {
         return ['destino' => 'concluiu', 'motivo' => $atual['nivel'] === 'EF'
-            ? 'Último ano do Ensino Fundamental: confira quem continua na escola.'
+            ? 'Último ano do Ensino Fundamental e a escola não tem Ensino Médio: os alunos concluem.'
             : 'Última série da escola: os alunos concluem.'];
     }
     return ['destino' => null, 'motivo' => 'A escola não tem a turma da série seguinte com a mesma letra: escolha o destino.'];

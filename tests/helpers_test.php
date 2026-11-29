@@ -1178,8 +1178,15 @@ $turmasDaEscolaSugestao = [
 $sugestao = fn(string $nome) => sugestaoDeDestino(['id_sala' => 0, 'nome_sala' => $nome], $turmasDaEscolaSugestao)['destino'];
 afirmar('sugestão: próxima série com a mesma letra e do mesmo nível',
     $sugestao('6º A') === 2 && $sugestao('1ª Série A') === 5 && $sugestao('2ª Série A') === 6);
-afirmar('sugestão: última série do nível conclui (9º ano, 3ª série)', $sugestao('9º A') === 'concluiu' && $sugestao('3ª Série A') === 'concluiu');
-afirmar('sugestão: sem a turma seguinte, ou sem série no nome, a gestão escolhe',
+afirmar('sugestão: a 3ª série conclui', $sugestao('3ª Série A') === 'concluiu');
+afirmar('sugestão: do 9º ano para a 1ª série do Ensino Médio com a mesma letra', $sugestao('9º A') === 4
+    && str_starts_with(sugestaoDeDestino(['id_sala' => 3, 'nome_sala' => '9º A'], $turmasDaEscolaSugestao)['motivo'], 'Do 9º ano para a 1ª série do Ensino Médio'));
+$sugestao9B = sugestaoDeDestino(['id_sala' => 9, 'nome_sala' => '9º B'], $turmasDaEscolaSugestao);
+afirmar('sugestão: com Ensino Médio mas sem a 1ª série da mesma letra, a gestão escolhe',
+    $sugestao9B['destino'] === null && str_contains($sugestao9B['motivo'], 'Ensino Médio'));
+$soFundamental = [['id_sala' => 1, 'nome_sala' => '8º A'], ['id_sala' => 2, 'nome_sala' => '9º A']];
+afirmar('sugestão: escola sem Ensino Médio, o 9º ano conclui',
+    sugestaoDeDestino(['id_sala' => 2, 'nome_sala' => '9º A'], $soFundamental)['destino'] === 'concluiu');afirmar('sugestão: sem a turma seguinte, ou sem série no nome, a gestão escolhe',
     $sugestao('7º A') === null && $sugestao('8º B') === null && $sugestao('Sala Azul') === null
     && str_contains(sugestaoDeDestino(['id_sala' => 8, 'nome_sala' => 'Sala Azul'], $turmasDaEscolaSugestao)['motivo'], 'série'));
 afirmar('sugestão: escola que só escreve "1A", "2A", "3A": a última conclui',
