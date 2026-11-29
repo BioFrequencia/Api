@@ -41,11 +41,15 @@ if ($problema !== null) {
 $nome = preg_replace('/\s+/u', ' ', trim($nome));
 
 try {
-    $existe = $conexao->prepare("SELECT 1 FROM tb_sala WHERE id_escola = ? AND lower(nome_sala) = lower(?)");
+    $existe = $conexao->prepare("SELECT situacao_sala FROM tb_sala WHERE id_escola = ? AND lower(nome_sala) = lower(?)");
     $existe->bindValue(1, $idEscola);
     $existe->bindValue(2, $nome);
     $existe->execute();
-    if ($existe->fetch()) {
+    $situacaoExistente = $existe->fetchColumn();
+    if ($situacaoExistente === 'encerrada') {
+        enviarErro("Já existe uma turma encerrada com esse nome: reabra-a em Escola › Turmas e horários.", 409);
+    }
+    if ($situacaoExistente !== false) {
         enviarErro("Já existe uma turma com esse nome.", 409);
     }
 

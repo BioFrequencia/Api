@@ -18,7 +18,7 @@ $idCoordenacao = autenticar();
 $idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
 
 try {
-    $busca = $conexao->prepare("SELECT nome_sala FROM tb_sala WHERE id_escola = ? ORDER BY nome_sala");
+    $busca = $conexao->prepare("SELECT nome_sala FROM tb_sala WHERE id_escola = ? AND situacao_sala = 'ativa' ORDER BY nome_sala");
     $busca->execute([$idEscola]);
     $planilha = modeloDaImportacao($busca->fetchAll(PDO::FETCH_COLUMN));
     $escritor = IOFactory::createWriter($planilha, 'Xlsx');
