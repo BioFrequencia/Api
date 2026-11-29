@@ -27,6 +27,8 @@ const OBJETOS_POR_MIGRACAO = [
     '013' => ['tb_aluno.dta_nasc_aluno:nulo'],
     '014' => ['tb_aluno.situacao_aluno', 'tb_configuracao_escola.resumo_periodico'],
     '015' => ['tb_canal_envio', 'tb_notificacao.remetente_envio'],
+    '016' => ['tb_matricula', 'tb_backup_nome_aluno', 'tb_sala.situacao_sala', 'tb_atraso.id_sala', 'tb_saida_antecipada.id_sala',
+              'tb_presenca.id_sala', 'tb_configuracao_escola.ano_letivo_encerrado'],
 ];
 
 /** Lista das migrações (números) com algum objeto ausente no banco. */

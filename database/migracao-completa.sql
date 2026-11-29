@@ -1007,8 +1007,10 @@ BEGIN;
 ALTER TABLE tb_aluno ADD COLUMN IF NOT EXISTS situacao_aluno VARCHAR(12) NOT NULL DEFAULT 'ativo';
 ALTER TABLE tb_aluno ADD COLUMN IF NOT EXISTS saiu_em TIMESTAMP;
 ALTER TABLE tb_aluno DROP CONSTRAINT IF EXISTS ck_aluno_situacao;
+-- 'abandonou' é da migração 016: este script roda de novo em bancos que já a têm
+-- (o docker-compose local o reaplica a cada subida) e não pode desfazê-la.
 ALTER TABLE tb_aluno ADD CONSTRAINT ck_aluno_situacao
-    CHECK (situacao_aluno IN ('ativo', 'concluiu', 'transferido'));
+    CHECK (situacao_aluno IN ('ativo', 'concluiu', 'transferido', 'abandonou'));
 CREATE INDEX IF NOT EXISTS ix_aluno_sala_ativo ON tb_aluno (id_sala) WHERE situacao_aluno = 'ativo';
 
 ALTER TABLE tb_configuracao_escola ADD COLUMN IF NOT EXISTS resumo_periodico VARCHAR(10) NOT NULL DEFAULT 'semanal';
