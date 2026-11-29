@@ -497,7 +497,7 @@ afirmar('decifrarDado: texto sem o prefixo não abre', decifrarDado('[[0.1,0.2]]
 // ---------- conta: duração da sessão ----------
 afirmar('sessão do site: 2 horas', duracaoDaSessao('site', false) === 2 * 3600);
 afirmar('site com "Lembrar de mim": 30 dias', duracaoDaSessao('site', true) === 30 * 86400);
-afirmar('app: 12 horas, com ou sem lembrar', duracaoDaSessao('app', false) === 12 * 3600 && duracaoDaSessao('app', true) === 12 * 3600);
+afirmar('app: 12 horas; com "manter conectado neste tablet", 30 dias', duracaoDaSessao('app', false) === 12 * 3600 && duracaoDaSessao('app', true) === 30 * 86400);
 
 // ---------- conta: nome do aparelho ----------
 $uaChromeWindows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
