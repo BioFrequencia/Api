@@ -18,6 +18,11 @@
 --   GROUP BY cpf_responsavel
 --   HAVING COUNT(*) > 1;
 
+-- Desde a migração 018 o CPF é único dentro de cada escola (o mesmo
+-- responsável pode estar em duas escolas): depois dela, isto não faz nada.
 DO $$ BEGIN
-    ALTER TABLE tb_responsavel ADD CONSTRAINT uq_cpf_responsavel UNIQUE (cpf_responsavel);
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema() AND table_name = 'tb_responsavel' AND column_name = 'id_escola') THEN
+        ALTER TABLE tb_responsavel ADD CONSTRAINT uq_cpf_responsavel UNIQUE (cpf_responsavel);
+    END IF;
 EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL; END $$;
