@@ -623,16 +623,69 @@ $r = post('responsavel/vincularResponsavel.php', ['id_aluno' => $zeca, 'id_respo
 verificar('outra escola vinculando responsável alheio ao próprio aluno: 404', $r['status'] === 404, $r['texto']);
 $r = post('responsavel/removerVinculo.php', ['id_aluno' => $carla, 'id_responsavel' => $respA], $t2);
 verificar('outra escola removendo vínculo: 404', $r['status'] === 404, $r['texto']);
-$r = $addResp($t2, $zeca, $cpfA, '(11) 99999-0003');
-verificar('CPF que só existe em outra escola: 409 sem dados pessoais', $r['status'] === 409 && ($r['json']['dados'] ?? null) === null, $r['texto']);
+// O mesmo pai com um filho em cada escola (migração 018): cada escola tem o
+// próprio cadastro dele, com o mesmo CPF, telefone e e-mail, e uma nunca vê
+// nem altera o da outra.
+$r = $addResp($t2, $zeca, $cpfA, '(11) 99999-0001', 'Feminino', ['email_responsavel' => 'Maria@Exemplo.test', 'parentesco' => 'Mãe']);
+$respA2 = (int) ($r['json']['dados']['id_responsavel'] ?? 0);
+verificar('mesmo CPF, telefone e e-mail em outra escola: 200, com um cadastro próprio da escola', $r['status'] === 200
+    && $respA2 > 0 && $respA2 !== $respA
+    && valor("SELECT id_escola || '|' || telefone_responsavel || '|' || email_responsavel FROM tb_responsavel WHERE id_responsavel = ?", [$respA2])
+        === "{$escola2}|11999990001|maria@exemplo.test", $r['texto']);
+verificar('...a resposta não fala da outra escola', !str_contains(mb_strtolower($r['texto']), 'outra escola'), $r['texto']);
+$r = post('responsavel/buscarResponsavelPorCpf.php', ['cpf_responsavel' => $cpfA], $t2);
+verificar('buscar o CPF na outra escola: só o cadastro dela, com os alunos dela', $r['status'] === 200
+    && ($r['json']['dados']['id_responsavel'] ?? null) === $respA2
+    && array_column($r['json']['dados']['alunos'] ?? [], 'nome_aluno') === ['ZECA VIZINHO'], $r['texto']);
+$r = post('responsavel/buscarResponsavelPorCpf.php', ['cpf_responsavel' => $cpfA], $t1);
+verificar('buscar o CPF na primeira escola: continua o cadastro dela', ($r['json']['dados']['id_responsavel'] ?? null) === $respA
+    && array_key_exists('email_responsavel', $r['json']['dados'] ?? []) && $r['json']['dados']['email_responsavel'] === null, $r['texto']);
+$r = $addResp($t2, $zeca, $cpfA, '(11) 99999-0001');
+verificar('mesmo CPF de novo na mesma escola: 409 com o id do cadastro dela', $r['status'] === 409
+    && ($r['json']['dados']['id_responsavel'] ?? null) === $respA2, $r['texto']);
+$r = $addResp($t2, $zeca, gerarCpf(8), '(11) 99999-0001');
+verificar('telefone repetido dentro da mesma escola: 409 que fala em telefone', $r['status'] === 409 && str_contains($r['json']['mensagem'] ?? '', 'telefone'), $r['texto']);
+$r = $addResp($t2, $zeca, gerarCpf(8), '(11) 99999-0008', 'Feminino', ['email_responsavel' => 'MARIA@exemplo.test']);
+verificar('e-mail repetido dentro da mesma escola (maiúsculas ou não): 409 que fala em email', $r['status'] === 409
+    && str_contains($r['json']['mensagem'] ?? '', 'email'), $r['texto']);
+$r = post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respA2, 'nome_responsavel' => 'Maria da Escola Vizinha', 'telefone_responsavel' => '(11) 99999-0003'], $t2);
+verificar('a outra escola edita o próprio cadastro: o da primeira escola fica como está', $r['status'] === 200
+    && valor("SELECT nome_responsavel || '|' || telefone_responsavel FROM tb_responsavel WHERE id_responsavel = ?", [$respA2]) === 'Maria da Escola Vizinha|11999990003'
+    && valor("SELECT nome_responsavel || '|' || telefone_responsavel FROM tb_responsavel WHERE id_responsavel = ?", [$respA]) === 'Maria Responsável|11999990001', $r['texto']);
+$r = post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respA2, 'nome_responsavel' => 'Invasora'], $t1);
+verificar('a primeira escola editando o cadastro da outra: 404', $r['status'] === 404
+    && valor("SELECT nome_responsavel FROM tb_responsavel WHERE id_responsavel = ?", [$respA2]) === 'Maria da Escola Vizinha', $r['texto']);
+$r = post('responsavel/vincularResponsavel.php', ['id_aluno' => $carla, 'id_responsavel' => $respA2], $t1);
+verificar('a primeira escola vinculando o cadastro da outra ao próprio aluno: 404', $r['status'] === 404, $r['texto']);
+$r = post('responsavel/listarResponsaveis.php', ['id_aluno' => $zeca], $t2);
+verificar('a outra escola lista só o próprio cadastro no aluno dela', array_column($r['json']['dados'] ?? [], 'id_responsavel') === [$respA2], $r['texto']);
+$r = post('responsavel/removerVinculo.php', ['id_aluno' => $zeca, 'id_responsavel' => $respA2], $t2);
+verificar('a outra escola desfaz o vínculo do próprio cadastro: 200', $r['status'] === 200, $r['texto']);
 $r = post('responsavel/listarResponsaveis.php', ['id_aluno' => $carla], $t1);
 verificar('listar responsáveis do aluno: 1, com canal e parentesco', count($r['json']['dados'] ?? []) === 1
     && ($r['json']['dados'][0]['canal_preferido'] ?? '') === 'whatsapp' && ($r['json']['dados'][0]['parentesco'] ?? '') === 'Mãe', $r['texto']);
-$respC = (int) ($addResp($t1, $fabio, $cpfC, '(11) 99999-0005')['json']['dados']['id_responsavel'] ?? 0);
+$respC = (int) ($addResp($t1, $fabio, $cpfC, '(11) 99999-0005', 'Outro', ['email_responsavel' => 'resp.c@exemplo.test'])['json']['dados']['id_responsavel'] ?? 0);
 $r = post('responsavel/removerVinculo.php', ['id_aluno' => $fabio, 'id_responsavel' => $respC], $t1);
 verificar('remover vínculo: 200', $r['status'] === 200, $r['texto']);
+verificar('o cadastro que ficou sem aluno perde o telefone e o e-mail; o nome e o CPF ficam',
+    valor("SELECT COALESCE(telefone_responsavel, '-') || '|' || COALESCE(email_responsavel, '-') || '|' || cpf_responsavel FROM tb_responsavel WHERE id_responsavel = ?", [$respC])
+    === "-|-|{$cpfC}");
+// Antes o contato do cadastro escondido ainda contava na unicidade: "telefone
+// já cadastrado" sem ninguém na tela com ele.
+$r = $addResp($t1, $fabio, gerarCpf(93), '(11) 99999-0005', 'Masculino', ['email_responsavel' => 'resp.c@exemplo.test']);
+$respOutro = (int) ($r['json']['dados']['id_responsavel'] ?? 0);
+verificar('outra pessoa com o telefone e o e-mail do cadastro sem aluno, na mesma escola: 200', $r['status'] === 200 && $respOutro > 0 && $respOutro !== $respC, $r['texto']);
+post('responsavel/removerVinculo.php', ['id_aluno' => $fabio, 'id_responsavel' => $respOutro], $t1);
 $r = $addResp($t2, $zeca, $cpfC, '(11) 99999-0006', 'Feminino');
-verificar('CPF sem vínculo nenhum é reaproveitado no novo cadastro', $r['status'] === 200 && ($r['json']['dados']['id_responsavel'] ?? null) === $respC, $r['texto']);
+$respC2 = (int) ($r['json']['dados']['id_responsavel'] ?? 0);
+verificar('CPF sem vínculo de outra escola não é reaproveitado: a escola ganha o próprio cadastro', $r['status'] === 200
+    && $respC2 > 0 && $respC2 !== $respC
+    && valor("SELECT COALESCE(telefone_responsavel, '-') || '|' || genero_responsavel || '|' || id_escola FROM tb_responsavel WHERE id_responsavel = ?", [$respC]) === '-|Indefinido|1', $r['texto']);
+$r = $addResp($t1, $fabio, $cpfC, '(11) 99999-0007', 'Masculino');
+verificar('CPF sem vínculo nenhum na mesma escola é reaproveitado no novo cadastro', $r['status'] === 200
+    && ($r['json']['dados']['id_responsavel'] ?? null) === $respC
+    && valor("SELECT telefone_responsavel FROM tb_responsavel WHERE id_responsavel = ?", [$respC]) === '11999990007', $r['texto']);
+post('responsavel/removerVinculo.php', ['id_aluno' => $fabio, 'id_responsavel' => $respC], $t1);
 
 $r = post('responsavel/listarDaEscola.php', [], $t1);
 $porResponsavel = array_column($r['json']['dados']['responsaveis'] ?? [], null, 'id_responsavel');
@@ -643,7 +696,7 @@ verificar('alunos sem responsável aparecem à parte', in_array($ana, array_colu
 $r = post('responsavel/listarDaEscola.php', ['busca' => 'carla'], $t1);
 verificar('busca pelo nome do aluno acha o responsável', array_column($r['json']['dados']['responsaveis'] ?? [], 'id_responsavel') === [$respA], $r['texto']);
 $r = post('responsavel/listarDaEscola.php', [], $t2);
-verificar('outra escola só vê os próprios responsáveis', array_column($r['json']['dados']['responsaveis'] ?? [], 'id_responsavel') === [$respC], $r['texto']);
+verificar('outra escola só vê os próprios responsáveis', array_column($r['json']['dados']['responsaveis'] ?? [], 'id_responsavel') === [$respC2], $r['texto']);
 $r = post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respA, 'telefone_responsavel' => '(11) 99999-0001', 'email_responsavel' => 'Maria@Exemplo.test',
     'canal_preferido' => 'ambos', 'id_aluno' => $diego, 'parentesco' => 'Avó'], $t1);
 verificar('editar responsável: email em minúsculas, canal e parentesco de um vínculo', $r['status'] === 200
@@ -655,6 +708,62 @@ verificar('outra escola editando responsável: 404', $r['status'] === 404, $r['t
 $r = post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respA, 'telefone_responsavel' => '123'], $t1);
 verificar('editar com telefone inválido: 422', $r['status'] === 422, $r['texto']);
 post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respA, 'canal_preferido' => 'whatsapp'], $t1);
+
+// ------------------------------------------------------------ migração 018
+secao('Migração 018: responsável de duas escolas vira um cadastro por escola');
+// Como estava antes da 018: um cadastro só, sem escola, vinculado a alunos
+// das duas escolas e com mensagem a um aluno da segunda; e um cadastro que
+// nenhuma escola alcança. A migração roda de novo aqui, e tudo é desfeito.
+$pdo->beginTransaction();
+try {
+    sql("ALTER TABLE tb_responsavel ALTER COLUMN id_escola DROP NOT NULL");
+    $legado = (int) valor("INSERT INTO tb_responsavel (id_aluno, nome_responsavel, cpf_responsavel, telefone_responsavel, genero_responsavel)
+        VALUES (?, 'Pai Legado', ?, '11955550000', 'Masculino') RETURNING id_responsavel", [$carla, gerarCpf(77)]);
+    $perdido = (int) valor("INSERT INTO tb_responsavel (id_aluno, nome_responsavel, cpf_responsavel, telefone_responsavel, genero_responsavel)
+        VALUES (?, 'Sem Escola', ?, '11955550001', 'Masculino') RETURNING id_responsavel", [$carla, gerarCpf(78)]);
+    sql("UPDATE tb_responsavel SET id_escola = NULL WHERE id_responsavel IN (?, ?)", [$legado, $perdido]);
+    sql("UPDATE tb_responsavel SET id_aluno = NULL WHERE id_responsavel = ?", [$perdido]);
+    sql("INSERT INTO tb_aluno_responsavel (id_aluno, id_responsavel, parentesco) VALUES (?, ?, 'Pai'), (?, ?, 'Pai')", [$carla, $legado, $zeca, $legado]);
+    $mensagemZeca = (int) valor("INSERT INTO tb_notificacao (id_aluno, id_responsavel, mensagem, status_notificacao, canal, tipo_aviso)
+        VALUES (?, ?, 'teste', 'Erro', 'whatsapp', 'registro_saida') RETURNING id_notificacao", [$zeca, $legado]);
+    // O cadastro sem vínculo que outra escola reaproveitou (o addResponsavel de
+    // antes): hoje só vinculado ao Zeca, com mensagens antigas da Carla.
+    $reaproveitado = (int) valor("INSERT INTO tb_responsavel (id_aluno, nome_responsavel, cpf_responsavel, telefone_responsavel, email_responsavel, genero_responsavel)
+        VALUES (?, 'Mãe Reaproveitada', ?, '11955550002', 'mae@exemplo.test', 'Feminino') RETURNING id_responsavel", [$zeca, gerarCpf(79)]);
+    sql("UPDATE tb_responsavel SET id_escola = NULL WHERE id_responsavel = ?", [$reaproveitado]);
+    sql("INSERT INTO tb_aluno_responsavel (id_aluno, id_responsavel, parentesco) VALUES (?, ?, 'Mãe')", [$zeca, $reaproveitado]);
+    $mensagemCarla = (int) valor("INSERT INTO tb_notificacao (id_aluno, id_responsavel, mensagem, status_notificacao, canal, tipo_aviso)
+        VALUES (?, ?, 'antiga', 'Enviado', 'whatsapp', 'registro_saida') RETURNING id_notificacao", [$carla, $reaproveitado]);
+    $pdo->exec((string) file_get_contents($raizDoCodigo . '/database/migrations/018_responsavel_por_escola.sql'));
+    $copia = (int) valor("SELECT r.id_responsavel FROM tb_aluno_responsavel ar JOIN tb_responsavel r ON r.id_responsavel = ar.id_responsavel
+        WHERE ar.id_aluno = ? AND r.nome_responsavel = 'Pai Legado'", [$zeca]);
+    verificar('migração 018: o cadastro original fica com a escola do aluno dele, e a outra escola ganha uma cópia',
+        (int) valor("SELECT id_escola FROM tb_responsavel WHERE id_responsavel = ?", [$legado]) === 1
+        && $copia > 0 && $copia !== $legado
+        && valor("SELECT id_escola || '|' || nome_responsavel || '|' || cpf_responsavel || '|' || telefone_responsavel FROM tb_responsavel WHERE id_responsavel = ?", [$copia])
+            === "{$escola2}|Pai Legado|" . gerarCpf(77) . '|11955550000');
+    verificar('migração 018: os vínculos e as mensagens da outra escola passam para a cópia',
+        (int) valor("SELECT COUNT(*) FROM tb_aluno_responsavel WHERE id_responsavel = ?", [$legado]) === 1
+        && (int) valor("SELECT id_responsavel FROM tb_notificacao WHERE id_notificacao = ?", [$mensagemZeca]) === $copia);
+    $copiaCarla = (int) valor("SELECT id_responsavel FROM tb_notificacao WHERE id_notificacao = ?", [$mensagemCarla]);
+    verificar('migração 018: mensagens antigas de outra escola passam para uma cópia dela, sem telefone nem e-mail (sem vínculo)',
+        (int) valor("SELECT id_escola FROM tb_responsavel WHERE id_responsavel = ?", [$reaproveitado]) === $escola2
+        && $copiaCarla > 0 && $copiaCarla !== $reaproveitado
+        && valor("SELECT id_escola || '|' || id_aluno || '|' || nome_responsavel || '|' || COALESCE(telefone_responsavel, '-') || '|' || COALESCE(email_responsavel, '-')
+            FROM tb_responsavel WHERE id_responsavel = ?", [$copiaCarla]) === "1|{$carla}|Mãe Reaproveitada|-|-"
+        && valor("SELECT telefone_responsavel || '|' || email_responsavel FROM tb_responsavel WHERE id_responsavel = ?", [$reaproveitado]) === '11955550002|mae@exemplo.test');
+    verificar('migração 018: o cadastro sem escola nenhuma sai, e a coluna fica obrigatória',
+        (int) valor("SELECT COUNT(*) FROM tb_responsavel WHERE id_responsavel = ?", [$perdido]) === 0
+        && valor("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'tb_responsavel' AND column_name = 'id_escola'") === 'NO');
+    verificar('migração 018: sem as restrições únicas do banco inteiro, com as de cada escola',
+        (int) valor("SELECT COUNT(*) FROM pg_indexes WHERE tablename = 'tb_responsavel' AND indexname IN (
+            'tb_responsavel_cpf_responsavel_key', 'tb_responsavel_telefone_responsavel_key', 'tb_responsavel_email_responsavel_key', 'uq_cpf_responsavel')") === 0
+        && (int) valor("SELECT COUNT(*) FROM pg_indexes WHERE tablename = 'tb_responsavel' AND indexname LIKE 'uq_responsavel_escola_%'") === 3);
+} catch (Throwable $erro) {
+    verificar('migração 018 rodando de novo sobre o cadastro antigo', false, $erro->getMessage());
+} finally {
+    $pdo->rollBack();
+}
 
 // ------------------------------------------------------------ avisos a cada registro
 secao('Avisos aos responsáveis a cada registro');
@@ -1935,6 +2044,26 @@ $r = enviarPlanilha('importacao/confirmar.php', $importacaoCorrigida, $tImporta,
 verificar('importação: confirmar de novo não duplica nada (422, nada novo)', $r['status'] === 422
     && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE nome_aluno = 'PAULA PLANILHA'") === 1, $r['texto']);
 
+// A responsável da escola 1 (mesmo CPF, telefone e e-mail) também tem uma filha aqui:
+// a planilha cadastra a Helen com o próprio cadastro dela (migração 018).
+$deOutraEscola = planilhaDeTeste(['Alunos' => [
+    $cabecalhoDeAlunos,
+    ['Olga Planilha', '4º A', '20/08/2014', 'F', 'Maria Responsável', $cpfA, '(11) 99999-0001', 'maria@exemplo.test', 'Mãe', null],
+]]);
+$r = enviarPlanilha('importacao/previa.php', $deOutraEscola, $tImporta);
+verificar('importação: responsável com CPF, telefone e e-mail de outra escola entra como novo, sem erro nem menção à outra escola',
+    $r['status'] === 200 && ($r['json']['dados']['pode_importar'] ?? null) === true
+    && ($r['json']['dados']['alunos'][0]['responsavel']['situacao'] ?? '') === 'novo'
+    && !str_contains(mb_strtolower($r['texto']), 'outra escola'), $r['texto']);
+$r = enviarPlanilha('importacao/confirmar.php', $deOutraEscola, $tImporta, ['hash' => $r['json']['dados']['arquivo']['hash'] ?? '']);
+verificar('importação: confirmada com o responsável de outra escola (1 aluno, 1 responsável)', $r['status'] === 201
+    && ($r['json']['dados']['alunos_criados'] ?? 0) === 1 && ($r['json']['dados']['responsaveis_criados'] ?? 0) === 1, $r['texto']);
+verificar('importação: cada escola com o próprio cadastro do CPF; o da escola 1 fica como estava',
+    (int) valor("SELECT COUNT(DISTINCT id_escola) FROM tb_responsavel WHERE cpf_responsavel = ?", [$cpfA]) === 3
+    && (int) valor("SELECT id_escola FROM tb_responsavel WHERE cpf_responsavel = ? AND id_responsavel <> ? AND id_escola = ?", [$cpfA, $respA, $idHelen]) === $idHelen
+    && valor("SELECT id_escola || '|' || telefone_responsavel || '|' || nome_responsavel FROM tb_responsavel WHERE id_responsavel = ?", [$respA])
+        === '1|11999990001|Maria Responsável');
+
 // .csv do Excel brasileiro: ponto e vírgula, uma aba só (reconhecida pelo cabeçalho).
 $csv = tempnam(sys_get_temp_dir(), 'csv') . '.csv';
 file_put_contents($csv, "\xEF\xBB\xBFNome completo;Turma;Data de nascimento;Gênero\nVera Csv;4º B;03/04/2014;F\n");
@@ -2909,10 +3038,13 @@ $r = post('user/excluirAluno.php', ['id_aluno' => $gil], $t3);
 verificar('com histórico: 409, com as contagens, e nada é apagado', $r['status'] === 409
     && ($r['json']['dados']['historico']['atrasos'] ?? 0) === 1 && str_contains((string) ($r['json']['mensagem'] ?? ''), 'Retirar da escola')
     && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE id_aluno = ?", [$gil]) === 1, $r['texto']);
+$respFabio = (int) ($addResp($t3, $fabio, gerarCpf(94), '(11) 96666-0094', 'Feminino', ['email_responsavel' => 'resp.fabio@exemplo.test'])['json']['dados']['id_responsavel'] ?? 0);
 $r = post('user/excluirAluno.php', ['id_aluno' => $fabio], $t3);
 verificar('sem histórico: o cadastro sai (com a matrícula)', $r['status'] === 200
     && (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE id_aluno = ?", [$fabio]) === 0
     && (int) valor("SELECT COUNT(*) FROM tb_matricula WHERE id_aluno = ?", [$fabio]) === 0, $r['texto']);
+verificar('o responsável que ficou sem aluno continua cadastrado, sem telefone nem e-mail', $respFabio > 0
+    && valor("SELECT COALESCE(telefone_responsavel, '-') || '|' || COALESCE(email_responsavel, '-') FROM tb_responsavel WHERE id_responsavel = ?", [$respFabio]) === '-|-');
 verificar('excluir aluno de outra escola: 404', post('user/excluirAluno.php', ['id_aluno' => $gil], $tGestao1)['status'] === 404);
 
 // Deixou a escola (abandono).

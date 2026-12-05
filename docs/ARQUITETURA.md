@@ -48,7 +48,13 @@ App (celular)     --HTTPS + HMAC-------->  API (Render)
    registro recebido (aluno, responsável, notificação, check-in...) é da
    escola de quem chamou (`helpers/escola.php`). O aluno pertence à escola
    pela turma (`tb_aluno.id_sala -> tb_sala.id_escola`). Registro de outra
-   escola responde 404.
+   escola responde 404. O responsável tem a escola no próprio cadastro
+   (`tb_responsavel.id_escola`, migração 018): a mesma pessoa com filhos
+   em duas escolas tem um cadastro em cada uma, e CPF, telefone e e-mail
+   são únicos só dentro da escola. Uma escola não vê, não recebe e não
+   altera o cadastro da outra, nem fica sabendo que ele existe. O cadastro
+   que fica sem aluno nenhum perde o telefone e o e-mail
+   (`liberarContatoSemVinculo`), para não bloquear outro cadastro.
 3. **Escolas e cadastro de coordenação** (migração 008): `tb_escola` tem o
    catálogo das 5.795 escolas estaduais de São Paulo (dados abertos da
    SEDUC, `database/dados/escolas-sp.csv`), importado pelo

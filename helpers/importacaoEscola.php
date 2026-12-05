@@ -15,10 +15,11 @@ function marcadores(array $valores): string {
 }
 
 /**
- * O que a escola já tem e o que o banco já usa, para a prévia: as turmas
- * e os alunos da escola, e os responsáveis, telefones e e-mails dos CPFs
- * e contatos que aparecem no arquivo (telefone e e-mail são únicos no
- * banco inteiro, por isso a busca não se limita à escola).
+ * O que a escola já tem, para a prévia: as turmas e os alunos da escola,
+ * e os responsáveis, telefones e e-mails dela entre os CPFs e contatos
+ * que aparecem no arquivo. Só os da escola (migração 018): o mesmo CPF,
+ * telefone ou e-mail em outra escola não impede o cadastro aqui, e o
+ * cadastro de lá nunca aparece.
  */
 function dadosDaEscolaParaImportacao(PDO $conexao, int $idEscola, array $abas): array {
     $escola = ['turmas' => [], 'alunos' => [], 'responsaveis' => [], 'telefones' => [], 'emails' => []];
@@ -64,14 +65,8 @@ function dadosDaEscolaParaImportacao(PDO $conexao, int $idEscola, array $abas): 
         $lista = array_keys($cpfs);
         $busca = $conexao->prepare("
             SELECT r.id_responsavel, r.nome_responsavel, r.cpf_responsavel, r.telefone_responsavel, r.email_responsavel,
-                   (SELECT COUNT(*) FROM tb_aluno_responsavel ar WHERE ar.id_responsavel = r.id_responsavel) AS vinculos,
-                   EXISTS (
-                       SELECT 1 FROM tb_aluno_responsavel ar
-                       JOIN tb_aluno a ON a.id_aluno = ar.id_aluno
-                       JOIN tb_sala s ON s.id_sala = a.id_sala
-                       WHERE ar.id_responsavel = r.id_responsavel AND s.id_escola = ?
-                   ) AS na_escola
-            FROM tb_responsavel r WHERE r.cpf_responsavel IN (" . marcadores($lista) . ")
+                   EXISTS (SELECT 1 FROM tb_aluno_responsavel ar WHERE ar.id_responsavel = r.id_responsavel) AS na_escola
+            FROM tb_responsavel r WHERE r.id_escola = ? AND r.cpf_responsavel IN (" . marcadores($lista) . ")
         ");
         $busca->execute(array_merge([$idEscola], $lista));
         foreach ($busca->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -80,23 +75,26 @@ function dadosDaEscolaParaImportacao(PDO $conexao, int $idEscola, array $abas): 
                 'nome' => $r['nome_responsavel'],
                 'telefone' => $r['telefone_responsavel'],
                 'email' => $r['email_responsavel'],
-                'vinculos' => (int) $r['vinculos'],
                 'na_escola' => in_array($r['na_escola'], [true, 't', 'true', 1, '1'], true),
             ];
         }
     }
     if ($telefones !== []) {
         $lista = array_keys($telefones);
-        $busca = $conexao->prepare("SELECT telefone_responsavel, cpf_responsavel FROM tb_responsavel WHERE telefone_responsavel IN (" . marcadores($lista) . ")");
-        $busca->execute($lista);
+        $busca = $conexao->prepare("
+            SELECT telefone_responsavel, cpf_responsavel FROM tb_responsavel WHERE id_escola = ? AND telefone_responsavel IN (" . marcadores($lista) . ")
+        ");
+        $busca->execute(array_merge([$idEscola], $lista));
         foreach ($busca->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $escola['telefones'][$r['telefone_responsavel']] = $r['cpf_responsavel'];
         }
     }
     if ($emails !== []) {
         $lista = array_keys($emails);
-        $busca = $conexao->prepare("SELECT lower(email_responsavel) AS email, cpf_responsavel FROM tb_responsavel WHERE lower(email_responsavel) IN (" . marcadores($lista) . ")");
-        $busca->execute($lista);
+        $busca = $conexao->prepare("
+            SELECT lower(email_responsavel) AS email, cpf_responsavel FROM tb_responsavel WHERE id_escola = ? AND lower(email_responsavel) IN (" . marcadores($lista) . ")
+        ");
+        $busca->execute(array_merge([$idEscola], $lista));
         foreach ($busca->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $escola['emails'][$r['email']] = $r['cpf_responsavel'];
         }
@@ -131,13 +129,13 @@ function gravarImportacao(PDO $conexao, int $idEscola, array $previa, array $tur
         INSERT INTO tb_aluno (nome_aluno, id_sala, dta_nasc_aluno, genero_aluno) VALUES (?, ?, ?, ?) RETURNING id_aluno
     ");
     $novoResponsavel = $conexao->prepare("
-        INSERT INTO tb_responsavel (id_aluno, nome_responsavel, cpf_responsavel, telefone_responsavel, email_responsavel, genero_responsavel, canal_preferido)
-        VALUES (?, ?, ?, ?, ?, 'Indefinido', ?) RETURNING id_responsavel
+        INSERT INTO tb_responsavel (id_aluno, nome_responsavel, cpf_responsavel, telefone_responsavel, email_responsavel, genero_responsavel, canal_preferido, id_escola)
+        VALUES (?, ?, ?, ?, ?, 'Indefinido', ?, ?) RETURNING id_responsavel
     ");
-    // CPF que ficou sem nenhum vínculo: reaproveitado com os dados novos (como no cadastro manual).
+    // CPF da escola que ficou sem nenhum vínculo: reaproveitado com os dados novos (como no cadastro manual).
     $reaproveitaResponsavel = $conexao->prepare("
         UPDATE tb_responsavel SET id_aluno = ?, nome_responsavel = ?, telefone_responsavel = ?, email_responsavel = ?, canal_preferido = ?
-        WHERE id_responsavel = ?
+        WHERE id_responsavel = ? AND id_escola = ?
     ");
     $vincula = $conexao->prepare("INSERT INTO tb_aluno_responsavel (id_aluno, id_responsavel, parentesco) VALUES (?, ?, ?)");
     $completaAluno = $conexao->prepare("
@@ -171,13 +169,14 @@ function gravarImportacao(PDO $conexao, int $idEscola, array $previa, array $tur
                 $novoResponsavel->bindValue(4, $responsavel['telefone']);
                 $novoResponsavel->bindValue(5, $responsavel['email'], $responsavel['email'] === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
                 $novoResponsavel->bindValue(6, $responsavel['canal']);
+                $novoResponsavel->bindValue(7, $idEscola, PDO::PARAM_INT);
                 $novoResponsavel->execute();
                 $responsavelDoCpf[$cpf] = (int) $novoResponsavel->fetchColumn();
                 $resultado['responsaveis_criados']++;
                 break;
             case 'reaproveitar':
                 $reaproveitaResponsavel->execute([
-                    $idAluno, $responsavel['nome'], $responsavel['telefone'], $responsavel['email'], $responsavel['canal'], $responsavel['id_responsavel'],
+                    $idAluno, $responsavel['nome'], $responsavel['telefone'], $responsavel['email'], $responsavel['canal'], $responsavel['id_responsavel'], $idEscola,
                 ]);
                 $responsavelDoCpf[$cpf] = $responsavel['id_responsavel'];
                 $resultado['responsaveis_criados']++;

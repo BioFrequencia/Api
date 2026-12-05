@@ -120,24 +120,44 @@ function exigirTurmaAtivaDaEscola(PDO $conexao, $idSala, int $idEscola): array {
 }
 
 /**
- * Um responsável "é da escola" quando está vinculado a pelo menos um
- * aluno dela. tb_responsavel não tem coluna de escola: a mesma pessoa
- * pode ser responsável por alunos de escolas diferentes, e cada escola
- * só deve enxergar os responsáveis dos próprios alunos.
+ * Um responsável "é da escola" quando o cadastro é dela (migração 018:
+ * cada escola tem o próprio cadastro da pessoa, mesmo com o CPF de outra)
+ * e está vinculado a pelo menos um aluno dela. O cadastro que ficou sem
+ * vínculo não aparece: um novo cadastro com o mesmo CPF o reaproveita.
  */
 function responsavelVisivelNaEscola(PDO $conexao, $idResponsavel, int $idEscola): bool {
     $stmt = $conexao->prepare("
         SELECT 1
-        FROM tb_aluno_responsavel ar
+        FROM tb_responsavel r
+        JOIN tb_aluno_responsavel ar ON ar.id_responsavel = r.id_responsavel
         JOIN tb_aluno a ON a.id_aluno = ar.id_aluno
         JOIN tb_sala  s ON s.id_sala  = a.id_sala
-        WHERE ar.id_responsavel = ? AND s.id_escola = ?
+        WHERE r.id_responsavel = ? AND r.id_escola = ? AND s.id_escola = r.id_escola
         LIMIT 1
     ");
     $stmt->bindValue(1, $idResponsavel);
     $stmt->bindValue(2, $idEscola);
     $stmt->execute();
     return (bool) $stmt->fetch();
+}
+
+/**
+ * O cadastro que ficou sem vínculo com aluno nenhum não aparece em tela
+ * nenhuma, mas o telefone e o e-mail dele ainda contariam na unicidade da
+ * escola: a coordenação levaria "telefone já cadastrado" sem ter como achar
+ * quem o usa. Ele perde o telefone e o e-mail; o nome e o CPF ficam para o
+ * histórico de mensagens e para o reaproveitamento pelo CPF.
+ */
+function liberarContatoSemVinculo(PDO $conexao, array $idsResponsavel): void {
+    $ids = array_values(array_unique(array_map('intval', $idsResponsavel)));
+    if ($ids === []) {
+        return;
+    }
+    $conexao->prepare("
+        UPDATE tb_responsavel r SET telefone_responsavel = NULL, email_responsavel = NULL
+        WHERE r.id_responsavel IN (" . implode(', ', array_fill(0, count($ids), '?')) . ")
+          AND NOT EXISTS (SELECT 1 FROM tb_aluno_responsavel ar WHERE ar.id_responsavel = r.id_responsavel)
+    ")->execute($ids);
 }
 
 /**

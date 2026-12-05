@@ -33,7 +33,7 @@ try {
         JOIN tb_responsavel r ON r.id_responsavel = ar.id_responsavel
         JOIN tb_aluno a ON a.id_aluno = ar.id_aluno
         JOIN tb_sala s ON s.id_sala = a.id_sala
-        WHERE s.id_escola = ?
+        WHERE s.id_escola = ? AND r.id_escola = s.id_escola
         ORDER BY r.nome_responsavel, r.id_responsavel, a.nome_aluno
     ");
     $stmt->execute([$idEscola]);

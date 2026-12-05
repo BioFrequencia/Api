@@ -14,7 +14,8 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * Só sem histórico nenhum (entradas, saídas, presenças, avisos,
  * acompanhamentos, biometria, ocorrências, check-ins, app vinculado...).
  * Saem junto os vínculos com os responsáveis e as matrículas; os
- * responsáveis continuam cadastrados. Com histórico: 409 com as contagens
+ * responsáveis continuam cadastrados (o que fica sem aluno nenhum perde o
+ * telefone e o e-mail, ver liberarContatoSemVinculo). Com histórico: 409 com as contagens
  * em dados.historico - aí o caminho é "Retirar da escola", que guarda tudo.
  */
 $idCoordenacao = autenticar();
@@ -40,7 +41,11 @@ try {
     $stmt = $conexao->prepare("SELECT nome_aluno FROM tb_aluno WHERE id_aluno = ?");
     $stmt->execute([$idAluno]);
     $nome = (string) $stmt->fetchColumn();
+    $responsaveis = $conexao->prepare("SELECT id_responsavel FROM tb_aluno_responsavel WHERE id_aluno = ?");
+    $responsaveis->execute([$idAluno]);
+    $idsResponsavel = $responsaveis->fetchAll(PDO::FETCH_COLUMN);
     $conexao->prepare("DELETE FROM tb_aluno_responsavel WHERE id_aluno = ?")->execute([$idAluno]);
+    liberarContatoSemVinculo($conexao, $idsResponsavel);
     $conexao->prepare("UPDATE tb_responsavel SET id_aluno = NULL WHERE id_aluno = ?")->execute([$idAluno]);
     $conexao->prepare("DELETE FROM tb_codigo_vinculo WHERE id_aluno = ?")->execute([$idAluno]);
     $conexao->prepare("DELETE FROM tb_matricula WHERE id_aluno = ?")->execute([$idAluno]);

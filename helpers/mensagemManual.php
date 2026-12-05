@@ -202,10 +202,10 @@ function alunoParaMensagem(PDO $conexao, int $idAluno, int $idEscola): ?array {
     $busca = $conexao->prepare("
         SELECT r.id_responsavel, r.nome_responsavel, r.telefone_responsavel, r.email_responsavel, r.canal_preferido, ar.parentesco
         FROM tb_aluno_responsavel ar JOIN tb_responsavel r ON r.id_responsavel = ar.id_responsavel
-        WHERE ar.id_aluno = ?
+        WHERE ar.id_aluno = ? AND r.id_escola = ?
         ORDER BY r.nome_responsavel, r.id_responsavel
     ");
-    $busca->execute([$idAluno]);
+    $busca->execute([$idAluno, $idEscola]);
     $responsaveis = [];
     foreach ($busca->fetchAll(PDO::FETCH_ASSOC) as $responsavel) {
         $responsaveis[(int) $responsavel['id_responsavel']] = $responsavel;

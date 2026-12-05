@@ -158,7 +158,8 @@ CREATE TABLE IF NOT EXISTS tb_checkin_biometrico (
     id_coordenacao_confirmacao INT REFERENCES tb_coordenacao(id_coordenacao)
 );
 
--- ---- Opcional (004), rode depois de conferir que não há CPF duplicado ----
+-- ---- Opcional (004). NÃO rode depois da migração 018: desde ela o CPF é
+-- ---- único dentro de cada escola, não no banco inteiro ----
 -- SELECT cpf_responsavel, COUNT(*), array_agg(id_responsavel)
 -- FROM tb_responsavel WHERE cpf_responsavel IS NOT NULL
 -- GROUP BY cpf_responsavel HAVING COUNT(*) > 1;

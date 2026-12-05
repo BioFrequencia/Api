@@ -393,6 +393,10 @@ afirmar('normalizarGeneroResponsavel: valor do banco', normalizarGeneroResponsav
 afirmar('normalizarGeneroResponsavel: inválido', normalizarGeneroResponsavel('X') === null);
 afirmar('mensagemDuplicidadeResponsavel: telefone', str_contains(mensagemDuplicidadeResponsavel('duplicate key value violates unique constraint "tb_responsavel_telefone_responsavel_key"'), 'telefone'));
 afirmar('mensagemDuplicidadeResponsavel: email', str_contains(mensagemDuplicidadeResponsavel('... "tb_responsavel_email_responsavel_key"'), 'email'));
+afirmar('mensagemDuplicidadeResponsavel: índices por escola (migração 018)',
+    str_contains(mensagemDuplicidadeResponsavel('duplicate key value violates unique constraint "uq_responsavel_escola_telefone"'), 'telefone')
+    && str_contains(mensagemDuplicidadeResponsavel('... "uq_responsavel_escola_email" DETAIL: Key (id_escola, lower(email_responsavel))'), 'email')
+    && str_contains(mensagemDuplicidadeResponsavel('... "uq_responsavel_escola_cpf"'), 'CPF'));
 afirmar('mensagemDuplicidadeResponsavel: vínculo repetido', str_contains(mensagemDuplicidadeResponsavel('... "tb_aluno_responsavel_pkey"'), 'vinculado'));
 
 // ---------- status de notificação (valores do banco de produção) ----------
@@ -649,8 +653,9 @@ $escola = [
     'turmas' => ['1o a' => ['id_sala' => 1, 'nome_sala' => '1º A']],
     'alunos' => ['carla dias|2014-05-01' => true],
     'responsaveis' => [
-        '52998224725' => ['id_responsavel' => 7, 'nome' => 'Maria Lima', 'telefone' => '11988887777', 'email' => null, 'vinculos' => 1, 'na_escola' => true],
-        '11144477735' => ['id_responsavel' => 8, 'nome' => 'Outra Escola', 'telefone' => '11955554444', 'email' => null, 'vinculos' => 2, 'na_escola' => false],
+        '52998224725' => ['id_responsavel' => 7, 'nome' => 'Maria Lima', 'telefone' => '11988887777', 'email' => null, 'na_escola' => true],
+        // Cadastro da escola que ficou sem vínculo: a linha com o CPF o reaproveita.
+        '11144477735' => ['id_responsavel' => 8, 'nome' => 'Sem Vínculo', 'telefone' => '11955554444', 'email' => null, 'na_escola' => false],
     ],
     'telefones' => ['11988887777' => '52998224725', '11955554444' => '11144477735'],
     'emails' => [],
@@ -677,8 +682,8 @@ $previa = montarPreviaDaImportacao([
 $situacoes = fn(array $linhas) => array_map(fn($l) => $l['linha'] . ':' . $l['situacao'], $linhas);
 afirmar('importação: turma que a escola já tem fica como está; repetida e com período desconhecido são erro',
     $situacoes($previa['turmas']) === ['2:existente', '3:nova', '4:erro', '5:erro']);
-afirmar('importação: alunos novos, irmãos, já cadastrado, turma com erro, turma inexistente, repetido, CPF de outra escola e telefone de outro',
-    $situacoes($previa['alunos']) === ['2:novo', '3:novo', '4:novo', '5:existente', '6:erro', '7:erro', '8:erro', '9:erro', '10:erro']);
+afirmar('importação: alunos novos, irmãos, já cadastrado, turma com erro, turma inexistente, repetido, CPF sem vínculo e telefone de outro',
+    $situacoes($previa['alunos']) === ['2:novo', '3:novo', '4:novo', '5:existente', '6:erro', '7:erro', '8:erro', '9:novo', '10:erro']);
 afirmar('importação: o aluno usa o nome da turma como está na escola', $previa['alunos'][0]['turma'] === '1º A');
 afirmar('importação: responsável que já está na escola só é vinculado', $previa['alunos'][0]['responsavel']['situacao'] === 'vincular'
     && $previa['alunos'][0]['responsavel']['id_responsavel'] === 7);
@@ -687,15 +692,24 @@ afirmar('importação: irmãos com o mesmo CPF - o segundo usa o responsável do
 afirmar('importação: os erros dizem o motivo', str_contains(implode(' ', $previa['alunos'][4]['erros']), 'tem erro na aba Turmas')
     && str_contains(implode(' ', $previa['alunos'][5]['erros']), 'não existe na escola')
     && str_contains(implode(' ', $previa['alunos'][6]['erros']), 'repetido na planilha (linha 3)')
-    && str_contains(implode(' ', $previa['alunos'][7]['erros']), 'outra escola')
     && str_contains(implode(' ', $previa['alunos'][8]['erros']), 'telefone do responsável já é de outro'));
+afirmar('importação: CPF da escola sem vínculo é reaproveitado', $previa['alunos'][7]['responsavel']['situacao'] === 'reaproveitar'
+    && $previa['alunos'][7]['responsavel']['id_responsavel'] === 8 && $previa['alunos'][7]['erros'] === []);
 afirmar('importação: resumo da prévia', $previa['resumo'] === [
     'turmas_novas' => 1, 'turmas_existentes' => 1, 'turmas_com_erro' => 2,
-    'alunos_novos' => 3, 'alunos_completados' => 0, 'alunos_existentes' => 1, 'alunos_com_erro' => 5,
-    'responsaveis_novos' => 1, 'responsaveis_vinculados' => 2,
+    'alunos_novos' => 4, 'alunos_completados' => 0, 'alunos_existentes' => 1, 'alunos_com_erro' => 4,
+    'responsaveis_novos' => 2, 'responsaveis_vinculados' => 2,
 ]);
-afirmar('importação: com linhas com erro, nada é importado (7 linhas, das duas abas)', linhasComErroNaPrevia($previa) === 7
-    && importacaoBloqueada($previa) === 'A planilha tem 7 linhas com erro. Corrija e envie de novo: nada foi importado.');
+afirmar('importação: com linhas com erro, nada é importado (6 linhas, das duas abas)', linhasComErroNaPrevia($previa) === 6
+    && importacaoBloqueada($previa) === 'A planilha tem 6 linhas com erro. Corrija e envie de novo: nada foi importado.');
+// Os dados da escola só trazem os responsáveis dela (migração 018): CPF,
+// telefone e e-mail cadastrados em outra escola não aparecem e não impedem nada.
+$deOutraEscola = montarPreviaDaImportacao(['alunos' => [
+    [2, ['nome' => 'Ana Lima', 'turma' => '1º A', 'nascimento' => '02/03/2015', 'genero' => 'F', 'responsavel' => 'Maria Lima',
+        'cpf' => '52998224725', 'telefone' => '11988887777', 'email' => 'maria@familia.test']],
+]], ['turmas' => ['1o a' => ['id_sala' => 3, 'nome_sala' => '1º A']]] + $escolaVazia);
+afirmar('importação: responsável que só existe em outra escola é cadastrado nesta', $deOutraEscola['alunos'][0]['situacao'] === 'novo'
+    && $deOutraEscola['alunos'][0]['responsavel']['situacao'] === 'novo' && $deOutraEscola['alunos'][0]['erros'] === [], $deOutraEscola['alunos']);
 afirmar('importação: sem erro, a importação segue', importacaoBloqueada(['turmas' => [['situacao' => 'nova']], 'alunos' => [['situacao' => 'existente']]]) === null
     && importacaoBloqueada(['linhas' => [['situacao' => 'erro']]]) === 'A planilha tem 1 linha com erro. Corrija e envie de novo: nada foi importado.');
 // Aluno cadastrado antes sem data de nascimento (pela planilha de entradas e saídas): a importação completa, não duplica.

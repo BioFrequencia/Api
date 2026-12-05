@@ -45,7 +45,9 @@ function responsaveisDoAluno(PDO $conexao, int $idAluno): array {
         SELECT r.id_responsavel, r.nome_responsavel, r.email_responsavel, r.telefone_responsavel, r.canal_preferido
         FROM tb_aluno_responsavel ar
         JOIN tb_responsavel r ON r.id_responsavel = ar.id_responsavel
-        WHERE ar.id_aluno = ?
+        JOIN tb_aluno a ON a.id_aluno = ar.id_aluno
+        JOIN tb_sala s ON s.id_sala = a.id_sala
+        WHERE ar.id_aluno = ? AND r.id_escola = s.id_escola
         ORDER BY r.id_responsavel
     ");
     $stmt->execute([$idAluno]);

@@ -30,6 +30,10 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *
  * Desde a migração 015: remetente_envio (por onde saiu: o e-mail ou o número
  * da própria escola, o remetente do sistema ou "sistema" no WhatsApp).
+ *
+ * Desde a migração 018 o responsável é o cadastro desta escola: nunca sai
+ * aqui o de outra. O que ficou sem aluno não tem mais telefone nem e-mail
+ * (liberarContatoSemVinculo): vem vazio.
  */
 $idCoordenacao = autenticar();
 
@@ -69,7 +73,7 @@ try {
         FROM tb_notificacao n
         JOIN tb_aluno al ON al.id_aluno = n.id_aluno
         JOIN tb_sala  s  ON s.id_sala   = al.id_sala
-        JOIN tb_responsavel r ON r.id_responsavel = n.id_responsavel
+        LEFT JOIN tb_responsavel r ON r.id_responsavel = n.id_responsavel AND r.id_escola = s.id_escola
         LEFT JOIN tb_coordenacao c ON c.id_coordenacao = n.id_coordenacao
         LEFT JOIN tb_coordenacao cf ON cf.id_coordenacao = n.confirmado_por
         $where
@@ -80,8 +84,8 @@ try {
     $total = (int) $stmtTotal->fetchColumn();
 
     $stmt = $conexao->prepare("
-        SELECT n.id_notificacao, n.id_aluno, al.nome_aluno, n.id_responsavel, r.nome_responsavel,
-               r.telefone_responsavel, r.email_responsavel, n.mensagem, n.status_notificacao,
+        SELECT n.id_notificacao, n.id_aluno, al.nome_aluno, n.id_responsavel, COALESCE(r.nome_responsavel, '') AS nome_responsavel,
+               COALESCE(r.telefone_responsavel, '') AS telefone_responsavel, r.email_responsavel, n.mensagem, n.status_notificacao,
                n.data_envio_notificacao, n.canal, n.nivel_alerta, n.tipo_aviso,
                n.criado_em, n.assunto, n.id_coordenacao, c.nome_coordenacao AS enviado_por,
                n.erro_envio, n.confirmado_em, cf.nome_coordenacao AS confirmado_por, n.remetente_envio

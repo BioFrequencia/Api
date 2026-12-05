@@ -7,8 +7,8 @@
 
 /**
  * Aceita CPF com ou sem pontuação. Confere os dois dígitos
- * verificadores: o CPF é o que identifica o responsável entre alunos
- * (irmãos) e escolas, então um dígito trocado na digitação vinculava a
+ * verificadores: o CPF é o que identifica o responsável entre os alunos
+ * da escola (irmãos), então um dígito trocado na digitação vinculava a
  * família errada ou criava uma pessoa duplicada.
  */
 function cpfValido(?string $cpf): bool {
@@ -72,7 +72,8 @@ function lerParentesco($valor): array {
 /**
  * Mensagem para uma violação de unicidade (SQLSTATE 23505) ao gravar um
  * responsável, a partir do nome da restrição que aparece na mensagem do
- * banco (tb_responsavel_telefone_responsavel_key, ..._email_..., ...).
+ * banco: os índices por escola da migração 018 (uq_responsavel_escola_cpf,
+ * ..._telefone, ..._email) ou os nomes antigos, do banco inteiro.
  */
 function mensagemDuplicidadeResponsavel(string $mensagemBanco): string {
     if (str_contains($mensagemBanco, 'telefone')) {

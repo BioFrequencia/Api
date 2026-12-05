@@ -99,16 +99,29 @@ DO $$ BEGIN
         CHECK (genero_responsavel IN ('Masculino', 'Feminino', 'Indefinido'));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
+-- CPF, telefone e e-mail únicos no banco inteiro, como era em produção até
+-- a migração 018, que os troca pela unicidade dentro de cada escola. Este
+-- arquivo roda de novo depois dela (CI, docker-compose.teste): sem a
+-- condição, ele recriaria a unicidade global que a 018 tirou.
 DO $$ BEGIN
-    ALTER TABLE tb_responsavel ADD CONSTRAINT tb_responsavel_cpf_responsavel_key UNIQUE (cpf_responsavel);
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema() AND table_name = 'tb_responsavel' AND column_name = 'id_escola') THEN
+        ALTER TABLE tb_responsavel ADD CONSTRAINT tb_responsavel_cpf_responsavel_key UNIQUE (cpf_responsavel);
+    END IF;
 EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL; END $$;
 
 DO $$ BEGIN
-    ALTER TABLE tb_responsavel ADD CONSTRAINT tb_responsavel_telefone_responsavel_key UNIQUE (telefone_responsavel);
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema() AND table_name = 'tb_responsavel' AND column_name = 'id_escola') THEN
+        ALTER TABLE tb_responsavel ADD CONSTRAINT tb_responsavel_telefone_responsavel_key UNIQUE (telefone_responsavel);
+    END IF;
 EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL; END $$;
 
 DO $$ BEGIN
-    ALTER TABLE tb_responsavel ADD CONSTRAINT tb_responsavel_email_responsavel_key UNIQUE (email_responsavel);
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema() AND table_name = 'tb_responsavel' AND column_name = 'id_escola') THEN
+        ALTER TABLE tb_responsavel ADD CONSTRAINT tb_responsavel_email_responsavel_key UNIQUE (email_responsavel);
+    END IF;
 EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL; END $$;
 
 DO $$ BEGIN

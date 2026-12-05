@@ -378,10 +378,14 @@ function conferirLinhaDeAluno(array $valores): array {
  *     'incompletos'  => [chaveDeNome . '|' . chaveCompactaDeTurma => id_aluno]  (sem data de nascimento)
  *     'por_turma'    => [chaveDeNome . '|' . chaveCompactaDeTurma => true]  (todos os alunos, para a linha sem data)
  *     'responsaveis' => [cpf => ['id_responsavel' => int, 'nome' => string, 'telefone' => string,
- *                                'email' => ?string, 'na_escola' => bool, 'vinculos' => int]],
- *     'telefones'    => [telefone => cpf],   (de qualquer escola: são únicos no banco)
+ *                                'email' => ?string, 'na_escola' => bool]],
+ *     'telefones'    => [telefone => cpf],
  *     'emails'       => [email => cpf],
  *   ]
+ *   Os responsáveis, telefones e e-mails são só os cadastros da escola
+ *   (migração 018); 'na_escola' diz se o cadastro está vinculado a algum
+ *   aluno (sem vínculo, é reaproveitado). O que existe em outra escola não
+ *   entra aqui: a linha cadastra o responsável nesta escola.
  *
  * Cada linha sai com 'situacao': 'nova'/'novo' (vai ser cadastrada),
  * 'completar' (o aluno já existe na turma, sem data de nascimento - foi
@@ -493,8 +497,6 @@ function montarPreviaDaImportacao(array $abas, array $escola): array {
                 $responsavel['situacao'] = 'vincular';
                 $responsavel['id_responsavel'] = $existente['id_responsavel'];
                 $linha['avisos'][] = "{$existente['nome']} já é responsável na escola: só vincula a este aluno";
-            } elseif ($existente !== null && $existente['vinculos'] > 0) {
-                $linha['erros'][] = 'este CPF já é responsável em outra escola (procure o suporte do sistema)';
             } else {
                 $responsavel['situacao'] = $existente !== null ? 'reaproveitar' : 'novo';
                 if ($existente !== null) $responsavel['id_responsavel'] = $existente['id_responsavel'];
