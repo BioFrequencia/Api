@@ -202,6 +202,22 @@ App (celular)     --HTTPS + HMAC-------->  API (Render)
      muda de turma, marca quem repetiu e quem saiu, fecha e abre as
      matrículas, encerra (se pedido) as turmas que ficaram vazias e grava o
      ano encerrado - o mesmo ano não encerra duas vezes.
+   - **Ordem das séries** (`erroNaOrdemDasSeries`, repetida no site em
+     `lib/anoLetivo.ts`): quando dá para ler a série no nome da turma de
+     origem e na de destino, quem passou só vai para a série seguinte
+     (qualquer letra; do 9º ano, a 1ª série do Médio) e só fica na turma se
+     a escola não tem a série seguinte; quem repetiu fica na mesma série
+     (qualquer letra); "concluiu" só da última série (9º ano, 3ª série ou,
+     sem a etapa no nome, a maior da escola) ou quando a escola não tem
+     nenhuma série depois (a que vai só até o 5º ano). Numa escola sem 4º
+     nem 5º ano e sem turma escrita como Médio ("série", "ª", "EM"), as
+     turmas de 1ª a 3ª ("1º ANO A", "3°A", "2A") contam como Ensino Médio
+     (`seriesDaEscola`). Transferido e "deixou a escola" valem de qualquer
+     série. Fora disso, 422 com a turma ou o
+     aluno. Nome sem série ("Sala Azul") aceita qualquer turma ativa - a
+     gestão confere. O remanejamento no meio do ano
+     (`user/atualizarAluno.php`) continua livre: serve também para corrigir
+     a turma cadastrada errada.
 12. **Contato comercial do site público** (migração 017,
    `helpers/contatoComercial.php`): o formulário da página pública, sem
    login, chama `publico/contato.php`. Campo escondido `site` contra robôs

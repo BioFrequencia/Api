@@ -18,9 +18,14 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *   }
  *   -> { movidos, sairam, reprovados, biometrias_apagadas, turmas_encerradas, ano_novo }
  *
- * Os destinos são turmas ATIVAS da escola. Quem sai não é apagado: some
- * das listas e do app, com o histórico guardado; a biometria dele é
- * apagada. Quem continua ganha a matrícula do ano novo. O mesmo ano não
+ * Os destinos são turmas ATIVAS da escola e seguem a ordem das séries
+ * (422 com a turma ou o aluno): quem passou vai para a série seguinte,
+ * quem repetiu fica na mesma série e só conclui quem está na última - ver
+ * erroNaOrdemDasSeries. Turma com nome sem série ("Sala Azul") vale para
+ * qualquer destino. Turma fora da lista fica como está.
+ *
+ * Quem sai não é apagado: some das listas e do app, com o histórico
+ * guardado; a biometria dele é apagada. Quem continua ganha a matrícula do ano novo. O mesmo ano não
  * pode ser encerrado duas vezes (409). Quem já está no ano novo (entrou
  * em janeiro ou fevereiro, antes do encerramento) fica de fora. Dá para trazer alguém de volta na
  * ficha do aluno (user/situacaoAluno.php).
@@ -58,7 +63,9 @@ try {
 }
 
 $alunosPorTurma = array_map(fn($turma) => array_column($turma['alunos'], 'id_aluno'), $turmas);
-[$plano, $erro] = planoDoEncerramento($alunosPorTurma, $turmasPedidas, $excecoes);
+$nomesDasTurmas = array_map(fn($turma) => $turma['nome_sala'], $turmas);
+$nomesDosAlunos = array_column(array_merge([], ...array_values(array_column($turmas, 'alunos'))), 'nome_aluno', 'id_aluno');
+[$plano, $erro] = planoDoEncerramento($alunosPorTurma, $turmasPedidas, $excecoes, null, $nomesDasTurmas, $nomesDosAlunos);
 if ($erro !== null) {
     enviarErro($erro, 422);
 }

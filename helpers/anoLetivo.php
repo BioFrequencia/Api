@@ -11,6 +11,10 @@ require_once __DIR__ . '/tempo.php';
  * com a mesma letra - do 9º ano, a 1ª série do Ensino Médio, se a escola
  * tem -, ou "concluiu" na última série), mas nada acontece sem
  * a gestão confirmar: o sistema nunca move, retira ou apaga aluno sozinho.
+ * Os destinos seguem a ordem das séries (erroNaOrdemDasSeries): quem
+ * passou vai para a série seguinte, quem repetiu fica na mesma série e só
+ * conclui quem está na última - quando dá para ler a série no nome das
+ * turmas; sem ela ("Sala Azul"), qualquer turma ativa vale.
  *
  * Quem sai NÃO é apagado: fica com situacao_aluno 'concluiu',
  * 'transferido' ou 'abandonou' e some das listas, do app de biometria, dos
@@ -138,53 +142,197 @@ function serieDaTurma(string $nome): ?array {
  * @return array{destino: int|string|null, motivo: string}
  */
 function sugestaoDeDestino(array $turma, array $turmas): array {
-    $atual = serieDaTurma((string) $turma['nome_sala']);
+    $idSala = (int) $turma['id_sala'];
+    $nomes = array_column($turmas, 'nome_sala', 'id_sala');
+    $nomes[$idSala] = (string) $turma['nome_sala'];
+    $series = seriesDaEscola($nomes);
+    $atual = $series[$idSala] ?? null;
     if ($atual === null) {
         return ['destino' => null, 'motivo' => 'Não deu para ler a série no nome da turma: escolha o destino.'];
     }
-    $compativel = fn(?string $a, ?string $b) => $a === null || $b === null || $a === $b;
-    $maiorSerie = 0;
-    $seguinte = null;
-    foreach ($turmas as $outra) {
-        $lida = serieDaTurma((string) $outra['nome_sala']);
-        if ($lida === null || !$compativel($lida['nivel'], $atual['nivel'])) {
+    $temEnsinoMedio = false;
+    foreach ($series as $idOutra => $lida) {
+        $temEnsinoMedio = $temEnsinoMedio || $lida['nivel'] === 'EM';
+        if ($idOutra === $idSala || $lida['letra'] !== $atual['letra'] || !eSerieSeguinte($atual, $lida)) {
             continue;
         }
-        $maiorSerie = max($maiorSerie, $lida['serie']);
-        if ($lida['serie'] === $atual['serie'] + 1 && $lida['letra'] === $atual['letra'] && $seguinte === null) {
-            $seguinte = $outra;
-        }
+        return ['destino' => $idOutra, 'motivo' => $lida['serie'] === 1
+            ? "Do 9º ano para a 1ª série do Ensino Médio: {$nomes[$idOutra]}."
+            : "Próxima série: {$nomes[$idOutra]}."];
     }
-    if ($seguinte !== null) {
-        return ['destino' => (int) $seguinte['id_sala'], 'motivo' => "Próxima série: {$seguinte['nome_sala']}."];
+    if ($atual['serie'] === 9 && $atual['nivel'] !== 'EM' && $temEnsinoMedio) {
+        return ['destino' => null, 'motivo' => 'A escola tem Ensino Médio, mas não a 1ª série com a mesma letra: escolha o destino (a turma da 1ª série, ou "concluiu" para quem sai da escola).'];
     }
-    if ($atual['nivel'] === 'EF' && $atual['serie'] === 9) {
-        $temEnsinoMedio = false;
-        foreach ($turmas as $outra) {
-            $lida = serieDaTurma((string) $outra['nome_sala']);
-            if (($lida['nivel'] ?? null) !== 'EM') {
-                continue;
-            }
-            $temEnsinoMedio = true;
-            if ($lida['serie'] === 1 && $lida['letra'] === $atual['letra']) {
-                return ['destino' => (int) $outra['id_sala'], 'motivo' => "Do 9º ano para a 1ª série do Ensino Médio: {$outra['nome_sala']}."];
-            }
-        }
-        if ($temEnsinoMedio) {
-            return ['destino' => null, 'motivo' => 'A escola tem Ensino Médio, mas não a 1ª série com a mesma letra: escolha o destino (a turma da 1ª série, ou "concluiu" para quem sai da escola).'];
-        }
-    }
-    $ultima = match ($atual['nivel']) {
-        'EF' => $atual['serie'] === 9,
-        'EM' => $atual['serie'] === 3,
-        default => $atual['serie'] >= $maiorSerie,
-    };
-    if ($ultima) {
+    if (eUltimaSerie($atual, $series)) {
         return ['destino' => 'concluiu', 'motivo' => $atual['nivel'] === 'EF'
             ? 'Último ano do Ensino Fundamental e a escola não tem Ensino Médio: os alunos concluem.'
             : 'Última série da escola: os alunos concluem.'];
     }
+    if (podeConcluir($atual, $series)) {
+        return ['destino' => null, 'motivo' => 'A escola não tem turma da série seguinte: escolha se os alunos concluíram (saem da escola) ou ficam na turma.'];
+    }
     return ['destino' => null, 'motivo' => 'A escola não tem a turma da série seguinte com a mesma letra: escolha o destino.'];
+}
+
+// ------------------------------------------------------------------ ordem das séries
+
+/**
+ * As séries das turmas ativas da escola (id_sala => serieDaTurma, só as
+ * lidas), com a etapa vista pela escola toda: muitas escolas chamam o
+ * Médio de "1º ano", então, numa escola sem turma de 4º ou 5º ano e sem
+ * nenhuma turma escrita como Médio ("série", "ª", "EM"), as turmas de 1ª
+ * a 3ª ("1º ANO A", "3°A", "2A") são do Ensino Médio. Função pura.
+ *
+ * @param array<int, string> $nomesDasTurmas id_sala => nome
+ * @return array<int, array{serie: int, letra: ?string, nivel: ?string}>
+ */
+function seriesDaEscola(array $nomesDasTurmas): array {
+    $series = [];
+    foreach ($nomesDasTurmas as $idSala => $nome) {
+        $lida = serieDaTurma((string) $nome);
+        if ($lida !== null) {
+            $series[(int) $idSala] = $lida;
+        }
+    }
+    foreach ($series as $lida) {
+        if ($lida['nivel'] === 'EM' || $lida['serie'] === 4 || $lida['serie'] === 5) {
+            return $series;
+        }
+    }
+    foreach ($series as $idSala => $lida) {
+        if ($lida['serie'] <= 3) {
+            $series[$idSala]['nivel'] = 'EM';
+        }
+    }
+    return $series;
+}
+
+/** Etapas compatíveis: iguais, ou uma delas não está no nome da turma ("1A"). Função pura. */
+function etapasCompativeis(?string $a, ?string $b): bool {
+    return $a === null || $b === null || $a === $b;
+}
+
+/**
+ * $destino é a série seguinte à $origem: a série + 1 na mesma etapa, ou,
+ * do 9º ano, a 1ª série do Ensino Médio (nunca o 1º ano do Fundamental).
+ * Use as séries de seriesDaEscola. Função pura.
+ */
+function eSerieSeguinte(array $origem, array $destino): bool {
+    if ($destino['serie'] === $origem['serie'] + 1 && etapasCompativeis($origem['nivel'], $destino['nivel'])) {
+        return true;
+    }
+    return $origem['serie'] === 9 && $origem['nivel'] !== 'EM' && $destino['serie'] === 1 && $destino['nivel'] === 'EM';
+}
+
+/** A mesma série (de qualquer letra). Função pura. */
+function eMesmaSerie(array $a, array $b): bool {
+    return $a['serie'] === $b['serie'] && etapasCompativeis($a['nivel'], $b['nivel']);
+}
+
+/**
+ * A última série pelo nome, de onde a tela sugere concluir: o 9º ano no
+ * Fundamental; a 3ª série no Médio (ou a maior que a escola tiver, como a
+ * 4ª dos cursos técnicos); sem a etapa no nome, a maior série entre as
+ * turmas da escola. Função pura.
+ *
+ * @param array[] $series seriesDaEscola
+ */
+function eUltimaSerie(array $atual, array $series): bool {
+    if ($atual['nivel'] === 'EF') {
+        return $atual['serie'] === 9;
+    }
+    $maior = $atual['nivel'] === 'EM' ? 3 : 0;
+    foreach ($series as $outra) {
+        if ($atual['nivel'] === null || $outra['nivel'] === 'EM') {
+            $maior = max($maior, $outra['serie']);
+        }
+    }
+    return $atual['serie'] >= $maior;
+}
+
+/**
+ * Pode marcar "concluiu": na última série (eUltimaSerie) ou quando a
+ * escola não tem nenhuma série depois desta (a escola que vai só até o 5º
+ * ano). Função pura.
+ *
+ * @param array[] $series seriesDaEscola
+ */
+function podeConcluir(array $atual, array $series): bool {
+    if (eUltimaSerie($atual, $series)) {
+        return true;
+    }
+    foreach ($series as $outra) {
+        if (eSerieSeguinte($atual, $outra) || ($outra['serie'] > $atual['serie'] && etapasCompativeis($atual['nivel'], $outra['nivel']))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** "2º ano", "1ª série" (sem a etapa no nome, "2ª série"); do 9º ano, a seguinte é a "1ª série do Ensino Médio". Função pura. */
+function nomeDaSerie(array $serie, bool $seguinte = false): string {
+    if ($seguinte && $serie['serie'] === 9 && $serie['nivel'] !== 'EM') {
+        return '1ª série do Ensino Médio';
+    }
+    $numero = $serie['serie'] + ($seguinte ? 1 : 0);
+    return $serie['nivel'] === 'EF' ? "{$numero}º ano" : "{$numero}ª série";
+}
+
+/**
+ * Confere um destino do fim do ano pela ordem das séries. Só vale quando
+ * dá para ler a série da turma de origem; turma de destino sem série no
+ * nome ("Sala Azul") é aceita - a gestão confere.
+ *   - Passou de ano: só uma turma da série seguinte. Ficar na turma
+ *     ("manter", que fecha a matrícula sem resultado e abre outra na mesma
+ *     turma) só quando a escola não tem a série seguinte: a turma continua
+ *     e pode ser renomeada para o ano novo.
+ *   - Repetiu: a mesma série, em qualquer turma dela, ou fica na turma.
+ *   - "concluiu": só da última série (podeConcluir). Transferido e
+ *     "deixou a escola" valem de qualquer série.
+ * Mandar para a própria turma é o mesmo que "manter". Devolve a mensagem
+ * para a gestão, ou null quando vale. Função pura.
+ *
+ * @param int|string $destino 'manter' | uma saída da escola | id_sala
+ * @param array<int, string> $nomesDasTurmas id_sala => nome das turmas ativas da escola
+ * @param ?string $nomeDoAluno null: é a escolha da turma toda
+ */
+function erroNaOrdemDasSeries(int $idOrigem, $destino, bool $repetiu, array $nomesDasTurmas, ?string $nomeDoAluno = null): ?string {
+    $series = seriesDaEscola($nomesDasTurmas);
+    $origem = $series[$idOrigem] ?? null;
+    if ($origem === null || $destino === 'transferido' || $destino === 'abandonou') {
+        return null;
+    }
+    if ($destino === $idOrigem) {
+        $destino = 'manter';
+    }
+    $nomeOrigem = (string) $nomesDasTurmas[$idOrigem];
+    $turma = $nomeDoAluno === null ? "Os alunos da turma $nomeOrigem" : "$nomeDoAluno ($nomeOrigem)";
+    [$passou, $podem, $estao] = $nomeDoAluno === null ? ['passaram', 'podem', 'estão'] : ['passou', 'pode', 'está'];
+
+    if ($destino === 'concluiu') {
+        return podeConcluir($origem, $series) ? null
+            : "$turma não $estao na última série: só conclui quem termina o 9º ano, a 3ª série do Ensino Médio ou a última série da escola.";
+    }
+    if ($repetiu) {
+        if ($destino === 'manter' || !isset($series[$destino]) || eMesmaSerie($origem, $series[$destino])) {
+            return null;
+        }
+        return "$turma repetiu o ano: fica na mesma série (" . nomeDaSerie($origem) . "), em qualquer turma dela, não na turma {$nomesDasTurmas[$destino]}.";
+    }
+    $seguinte = nomeDaSerie($origem, true);
+    if ($destino === 'manter') {
+        foreach ($series as $lida) {
+            if (eSerieSeguinte($origem, $lida)) {
+                return "$turma $passou de ano e não $podem ficar na mesma série: escolha uma turma da série seguinte ($seguinte)."
+                    . ($nomeDoAluno === null ? ' Quem repetiu, marque "Repetiu o ano" na lista da turma.' : ' Se repetiu, marque "Repetiu o ano".');
+            }
+        }
+        return null;
+    }
+    if (!isset($series[$destino]) || eSerieSeguinte($origem, $series[$destino])) {
+        return null;
+    }
+    return "$turma $passou de ano: só $podem ir para uma turma da série seguinte ($seguinte), não para a turma {$nomesDasTurmas[$destino]}.";
 }
 
 // ------------------------------------------------------------------ plano do encerramento
@@ -201,15 +349,22 @@ function destinoValido($destino, array $idsTurmas): bool {
  * O que acontece com cada aluno ativo, a partir das escolhas por turma e
  * das exceções por aluno. Uma exceção pode dizer o resultado do ano:
  * "reprovado" (repetiu: fica na turma ou vai para a que a gestão escolher).
- * Função pura.
+ * Com $nomesDasTurmas, os destinos escolhidos seguem a ordem das séries
+ * (erroNaOrdemDasSeries); a escolha da turma só é conferida quando algum
+ * aluno dela segue a turma. Turma fora da lista fica como está (nada a
+ * conferir: ninguém muda de série). Função pura.
  *
  * @param array<int, int[]> $alunosPorTurma id_sala => ids dos alunos ATIVOS
  * @param array $turmas    [{id_sala: int, destino: 'manter'|'concluiu'|'transferido'|'abandonou'|int}]
  * @param array $excecoes  [{id_aluno: int, destino: ..., resultado?: 'aprovado'|'reprovado'}]
  * @param int[] $idsDestino turmas que podem receber alunos (as ativas da escola)
+ * @param ?array<int, string> $nomesDasTurmas id_sala => nome das turmas ativas (null: sem conferir as séries)
+ * @param array<int, string> $nomesDosAlunos id_aluno => nome, para as mensagens
  * @return array{0: ?array{mover: array<int,int>, sair: array<int,string>, reprovados: int[]}, 1: ?string} [plano, erro]
  */
-function planoDoEncerramento(array $alunosPorTurma, array $turmas, array $excecoes, ?array $idsDestino = null): array {
+function planoDoEncerramento(
+    array $alunosPorTurma, array $turmas, array $excecoes, ?array $idsDestino = null, ?array $nomesDasTurmas = null, array $nomesDosAlunos = []
+): array {
     $idsTurmas = array_map('intval', array_keys($alunosPorTurma));
     $idsDestino = $idsDestino === null ? $idsTurmas : array_map('intval', $idsDestino);
     $turmaDoAluno = [];
@@ -219,7 +374,7 @@ function planoDoEncerramento(array $alunosPorTurma, array $turmas, array $exceco
         }
     }
 
-    $destinos = [];
+    $destinoDaTurma = [];
     foreach ($turmas as $turma) {
         $idSala = $turma['id_sala'] ?? null;
         $destino = $turma['destino'] ?? null;
@@ -229,11 +384,16 @@ function planoDoEncerramento(array $alunosPorTurma, array $turmas, array $exceco
         if (!destinoValido($destino, $idsDestino)) {
             return [null, "Destino inválido para uma das turmas."];
         }
+        $destinoDaTurma[$idSala] = $destino;
+    }
+    $destinos = [];
+    foreach ($destinoDaTurma as $idSala => $destino) {
         foreach ($alunosPorTurma[$idSala] as $idAluno) {
             $destinos[(int) $idAluno] = $destino;
         }
     }
     $reprovados = [];
+    $comExcecao = [];
     foreach ($excecoes as $excecao) {
         $idAluno = $excecao['id_aluno'] ?? null;
         $destino = $excecao['destino'] ?? null;
@@ -251,8 +411,26 @@ function planoDoEncerramento(array $alunosPorTurma, array $turmas, array $exceco
             return [null, "Quem sai da escola não tem \"repetiu o ano\": escolha a turma dele no ano que vem."];
         }
         $destinos[$idAluno] = $destino;
+        $comExcecao[$idAluno] = [$destino, $resultado === 'reprovado'];
         if ($resultado === 'reprovado') {
             $reprovados[] = $idAluno;
+        }
+    }
+
+    if ($nomesDasTurmas !== null) {
+        foreach ($destinoDaTurma as $idSala => $destino) {
+            $seguem = array_filter($alunosPorTurma[$idSala], fn($idAluno) => !isset($comExcecao[(int) $idAluno]));
+            $erro = empty($seguem) ? null : erroNaOrdemDasSeries($idSala, $destino, false, $nomesDasTurmas);
+            if ($erro !== null) {
+                return [null, $erro];
+            }
+        }
+        foreach ($comExcecao as $idAluno => [$destino, $repetiu]) {
+            $nome = $nomesDosAlunos[$idAluno] ?? 'Um dos alunos';
+            $erro = erroNaOrdemDasSeries($turmaDoAluno[$idAluno], $destino, $repetiu, $nomesDasTurmas, $nome);
+            if ($erro !== null) {
+                return [null, $erro];
+            }
         }
     }
 
