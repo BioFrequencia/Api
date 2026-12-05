@@ -17,7 +17,8 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *     genero_responsavel?, canal_preferido?, parentesco?, id_aluno? }
  *
  * parentesco muda o vínculo com o aluno id_aluno. O CPF não muda: é o que
- * identifica a pessoa entre irmãos e escolas.
+ * identifica a pessoa entre irmãos. Só muda o cadastro desta escola: o
+ * da mesma pessoa em outra escola (migração 018) fica como está.
  */
 $idCoordenacao = autenticar();
 $idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
@@ -33,8 +34,8 @@ try {
     if (!responsavelVisivelNaEscola($conexao, $idResponsavel, $idEscola)) {
         enviarErro("Responsável não encontrado.", 404);
     }
-    $stmt = $conexao->prepare("SELECT nome_responsavel, telefone_responsavel, email_responsavel, genero_responsavel, canal_preferido FROM tb_responsavel WHERE id_responsavel = ?");
-    $stmt->execute([$idResponsavel]);
+    $stmt = $conexao->prepare("SELECT nome_responsavel, telefone_responsavel, email_responsavel, genero_responsavel, canal_preferido FROM tb_responsavel WHERE id_responsavel = ? AND id_escola = ?");
+    $stmt->execute([$idResponsavel, $idEscola]);
     $atual = $stmt->fetch(PDO::FETCH_ASSOC);
 
     $nome = array_key_exists('nome_responsavel', $dados) ? $dados['nome_responsavel'] : $atual['nome_responsavel'];
@@ -77,9 +78,9 @@ try {
     $grava = $conexao->prepare("
         UPDATE tb_responsavel
         SET nome_responsavel = ?, telefone_responsavel = ?, email_responsavel = ?, genero_responsavel = ?, canal_preferido = ?
-        WHERE id_responsavel = ?
+        WHERE id_responsavel = ? AND id_escola = ?
     ");
-    $grava->execute([trim($nome), somenteDigitos($telefone), $email, $genero, $canal, $idResponsavel]);
+    $grava->execute([trim($nome), somenteDigitos($telefone), $email, $genero, $canal, $idResponsavel, $idEscola]);
     if ($mudarParentesco) {
         $vinculo = $conexao->prepare("UPDATE tb_aluno_responsavel SET parentesco = ? WHERE id_aluno = ? AND id_responsavel = ?");
         $vinculo->execute([$parentesco, (int) $dados['id_aluno'], $idResponsavel]);

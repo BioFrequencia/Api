@@ -14,9 +14,9 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * cadastrado para um aluno sendo vinculado a outro), sem precisar
  * cadastrar os dados dele de novo.
  *
- * Só encontra responsáveis de alunos da escola de quem chamou. Antes
- * qualquer conta consultava nome, telefone e email de qualquer pessoa
- * cadastrada no sistema digitando um CPF.
+ * Só encontra o cadastro da escola de quem chamou, vinculado a algum
+ * aluno dela (migração 018: a mesma pessoa pode ter outro cadastro em
+ * outra escola, que nunca aparece aqui).
  */
 $idCoordenacao = autenticar();
 
@@ -37,7 +37,7 @@ try {
         JOIN tb_aluno_responsavel ar ON ar.id_responsavel = r.id_responsavel
         JOIN tb_aluno a ON a.id_aluno = ar.id_aluno
         JOIN tb_sala  s ON s.id_sala  = a.id_sala
-        WHERE r.cpf_responsavel = ? AND s.id_escola = ?
+        WHERE r.cpf_responsavel = ? AND r.id_escola = ? AND s.id_escola = r.id_escola
     ");
     $stmt->bindValue(1, somenteDigitos($cpf));
     $stmt->bindValue(2, $idEscola);

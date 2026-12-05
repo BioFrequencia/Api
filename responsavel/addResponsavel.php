@@ -16,19 +16,18 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * está vinculado a quem (um responsável pode ser vinculado a mais de um
  * aluno depois, via vincularResponsavel.php - útil para irmãos).
  *
- * O banco de produção tem UNIQUE em cpf, telefone E email de
- * tb_responsavel, e CHECK no gênero ('Masculino','Feminino','Indefinido').
- * O código aceitava "Outro" (recusado pelo banco: erro 500) e respondia
- * "já vinculado a este aluno" para qualquer duplicidade - inclusive
- * telefone repetido, que é outra coisa.
+ * Cada escola tem o próprio cadastro do responsável (migração 018): CPF,
+ * telefone e e-mail são únicos dentro da escola, não no banco inteiro. O
+ * pai com um filho em cada escola é cadastrado nas duas, com os mesmos
+ * dados; uma escola nunca vê nem altera o cadastro da outra. O banco
+ * ainda tem CHECK no gênero ('Masculino','Feminino','Indefinido').
  *
- * CPF já cadastrado:
- *  - responsável de aluno desta escola: 409 com o id, para o site
- *    oferecer o vínculo (vincularResponsavel.php);
+ * CPF já cadastrado NESTA escola:
+ *  - vinculado a algum aluno: 409 com o id, para o site oferecer o
+ *    vínculo (vincularResponsavel.php);
  *  - sem vínculo nenhum (todos os vínculos foram removidos): o cadastro
- *    é reaproveitado com os dados novos - ninguém mais o enxerga;
- *  - responsável só de alunos de outra escola: 409 sem dados - os dados
- *    pessoais de uma escola não aparecem para outra.
+ *    é reaproveitado com os dados novos.
+ * CPF de outra escola não conta: esta escola ganha o próprio cadastro.
  */
 $idCoordenacao = autenticar();
 
@@ -82,21 +81,17 @@ exigirAlunoDaEscola($conexao, $idAluno, $idEscola);
 try {
     $busca = $conexao->prepare("
         SELECT r.id_responsavel,
-               (SELECT COUNT(*) FROM tb_aluno_responsavel ar WHERE ar.id_responsavel = r.id_responsavel) AS vinculos
-        FROM tb_responsavel r WHERE r.cpf_responsavel = ?
+               EXISTS (SELECT 1 FROM tb_aluno_responsavel ar WHERE ar.id_responsavel = r.id_responsavel) AS vinculado
+        FROM tb_responsavel r WHERE r.cpf_responsavel = ? AND r.id_escola = ?
     ");
-    $busca->bindValue(1, $cpfDigitos);
-    $busca->execute();
+    $busca->execute([$cpfDigitos, $idEscola]);
     $existente = $busca->fetch(PDO::FETCH_ASSOC);
 
-    if ($existente && responsavelVisivelNaEscola($conexao, $existente['id_responsavel'], $idEscola)) {
+    if ($existente && in_array($existente['vinculado'], [true, 't', 'true', 1, '1'], true)) {
         enviarErro(
             "Já existe um responsável com este CPF nesta escola. Use \"Buscar\" pelo CPF para vinculá-lo a este aluno.",
             409, null, ["id_responsavel" => (int) $existente['id_responsavel']]
         );
-    }
-    if ($existente && (int) $existente['vinculos'] > 0) {
-        enviarErro("Este CPF já está cadastrado como responsável em outra escola. Procure o suporte do sistema.", 409);
     }
 
     $conexao->beginTransaction();
@@ -107,13 +102,13 @@ try {
             UPDATE tb_responsavel
             SET id_aluno = ?, nome_responsavel = ?, telefone_responsavel = ?, email_responsavel = ?, genero_responsavel = ?,
                 canal_preferido = ?
-            WHERE id_responsavel = ?
+            WHERE id_responsavel = ? AND id_escola = ?
         ");
-        $grava->execute([$idAluno, $nome, $telefoneDigitos, $email, $genero, $canal, $idResponsavel]);
+        $grava->execute([$idAluno, $nome, $telefoneDigitos, $email, $genero, $canal, $idResponsavel, $idEscola]);
     } else {
         $grava = $conexao->prepare("
-            INSERT INTO tb_responsavel (id_aluno, nome_responsavel, cpf_responsavel, telefone_responsavel, email_responsavel, genero_responsavel, canal_preferido)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO tb_responsavel (id_aluno, nome_responsavel, cpf_responsavel, telefone_responsavel, email_responsavel, genero_responsavel, canal_preferido, id_escola)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING id_responsavel
         ");
         $grava->bindValue(1, $idAluno);
@@ -123,6 +118,7 @@ try {
         $grava->bindValue(5, $email, $email === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
         $grava->bindValue(6, $genero);
         $grava->bindValue(7, $canal);
+        $grava->bindValue(8, $idEscola, PDO::PARAM_INT);
         $grava->execute();
         $idResponsavel = (int) $grava->fetchColumn();
     }

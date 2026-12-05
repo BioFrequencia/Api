@@ -17,7 +17,8 @@ if (!inteiroValido($idAluno)) {
 }
 
 // CPF, telefone e email dos responsáveis: só para a escola do aluno.
-exigirAlunoDaEscola($conexao, $idAluno, escolaDaCoordenacao($conexao, $idCoordenacao));
+$idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
+exigirAlunoDaEscola($conexao, $idAluno, $idEscola);
 
 try {
     $stmt = $conexao->prepare("
@@ -25,11 +26,10 @@ try {
                r.email_responsavel, r.genero_responsavel, r.canal_preferido, ar.parentesco
         FROM tb_aluno_responsavel ar
         JOIN tb_responsavel r ON r.id_responsavel = ar.id_responsavel
-        WHERE ar.id_aluno = ?
+        WHERE ar.id_aluno = ? AND r.id_escola = ?
         ORDER BY r.nome_responsavel
     ");
-    $stmt->bindValue(1, $idAluno);
-    $stmt->execute();
+    $stmt->execute([$idAluno, $idEscola]);
     $responsaveis = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     enviarSucesso("Responsáveis carregados com sucesso.", $responsaveis);

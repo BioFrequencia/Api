@@ -48,9 +48,9 @@ try {
         enviarErro("Só dá para tentar de novo uma mensagem que deu erro no envio.", 409);
     }
     $busca = $conexao->prepare("
-        SELECT id_responsavel, nome_responsavel, telefone_responsavel, email_responsavel FROM tb_responsavel WHERE id_responsavel = ?
+        SELECT id_responsavel, nome_responsavel, telefone_responsavel, email_responsavel FROM tb_responsavel WHERE id_responsavel = ? AND id_escola = ?
     ");
-    $busca->execute([$linha['id_responsavel']]);
+    $busca->execute([$linha['id_responsavel'], $idEscola]);
     $responsavel = $busca->fetch(PDO::FETCH_ASSOC) ?: [];
     // O contato da escola do aluno: "responder para" no e-mail.
     $escolaDoAluno = escolaDoAlunoParaAviso($conexao, (int) $linha['id_aluno']);

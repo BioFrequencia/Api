@@ -100,11 +100,24 @@ automáticas (sem `BEGIN`/`COMMIT`, idempotentes, sem `CONCURRENTLY`) em
 > público"). Para desfazer: `DROP TABLE tb_contato_comercial; DELETE FROM
 > tb_migracao WHERE numero = 17;`.
 
+> **Migração 018 (responsável por escola):** cada escola passa a ter o
+> próprio cadastro do responsável (`tb_responsavel.id_escola`). CPF,
+> telefone e e-mail são únicos dentro da escola, não mais no banco
+> inteiro: o pai com um filho em cada escola é cadastrado nas duas, com
+> os mesmos dados, e uma escola nunca vê nem altera o cadastro da outra.
+> O responsável que estava vinculado (ou tinha mensagens) a alunos de duas
+> escolas vira um cadastro em cada uma; a linha sem escola possível (sem
+> vínculo, sem aluno e sem mensagem) é apagada. O cadastro que fica sem
+> aluno nenhum (agora e depois, ao remover o último vínculo ou excluir o
+> aluno) perde o telefone e o e-mail, para não impedir outro cadastro com
+> o mesmo contato na escola; o nome e o CPF ficam para o histórico.
+> `001_schema_base.sql` e `004` não recriam a unicidade global depois dela.
+
 Alternativamente, os arquivos individuais em `database/migrations/`
 (`001_schema_base.sql` reproduz o schema original de produção, com as
 mesmas restrições CHECK/UNIQUE - não precisa rodar lá; `002`, `003`,
 `005` a `011` são os que faltavam; `004_responsavel_cpf_unique.sql` é
-opcional). Todos podem ser rodados mais de uma vez sem erro. As tabelas
+opcional e não faz nada depois da 018). Todos podem ser rodados mais de uma vez sem erro. As tabelas
 novas já saem com RLS ligado e sem política, como as que existem no
 Supabase: só a API (dona das tabelas) as acessa, e não a API REST
 pública do Supabase.
@@ -202,7 +215,8 @@ Os campos são os que o banco já tem (não há matrícula/RA): o aluno
 repetido é reconhecido pelo nome + data de nascimento na escola, e o
 responsável pelo CPF (o que já está na escola só é vinculado; irmãos com
 o mesmo CPF dividem o mesmo responsável). Tudo fica na escola de quem
-importa.
+importa: CPF, telefone ou e-mail cadastrados em outra escola não contam,
+e a escola ganha o próprio cadastro do responsável (migração 018).
 
 ## Importação de entradas e saídas registradas sem internet
 
