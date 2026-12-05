@@ -22,6 +22,10 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * ano_a_encerrar, ele já foi encerrado. Quem já está no ano novo (entrou
  * depois da virada) não aparece. lembrete: está na hora de encerrar
  * (dezembro, ou janeiro e fevereiro com o ano anterior aberto).
+ *
+ * A tela só oferece os destinos que seguem a ordem das séries: o site
+ * repete a regra de erroNaOrdemDasSeries (lib/anoLetivo.ts), e
+ * escola/encerrarAnoLetivo.php confere de novo.
  */
 $idCoordenacao = autenticar();
 $conta = exigirGestor($conexao, $idCoordenacao);

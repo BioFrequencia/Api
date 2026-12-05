@@ -1209,6 +1209,118 @@ afirmar('sugestão: escola que só escreve "1A", "2A", "3A": a última conclui',
         ['id_sala' => 3, 'nome_sala' => '3A']])['destino'] === 'concluiu'
     && sugestaoDeDestino(['id_sala' => 1, 'nome_sala' => '1A'], [['id_sala' => 1, 'nome_sala' => '1A'], ['id_sala' => 2, 'nome_sala' => '2A']])['destino'] === 2);
 
+// ---------- ordem das séries no fim do ano ----------
+$nomesOrdem = [1 => '1º ANO A', 2 => '2º ANO A', 3 => '3º ANO A', 4 => '2º ANO B', 5 => '9º ANO A', 6 => '1ª Série A',
+    7 => '3ª Série A', 8 => 'Sala Azul', 9 => '1º ANO B'];
+$ordem = fn(int $origem, $destino, bool $repetiu = false, ?string $aluno = null) => erroNaOrdemDasSeries($origem, $destino, $repetiu, $nomesOrdem, $aluno);
+afirmar('ordem das séries: quem passou vai para a série seguinte, de qualquer letra',
+    $ordem(1, 2) === null && $ordem(1, 4) === null && $ordem(2, 3) === null);
+afirmar('ordem das séries: do 9º ano para a 1ª série do Ensino Médio', $ordem(5, 6) === null && $ordem(5, 7) !== null);
+afirmar('ordem das séries: pular série é recusado, com a turma e a série seguinte na mensagem',
+    str_contains((string) $ordem(1, 3), 'turma 1º ANO A') && str_contains((string) $ordem(1, 3), 'série seguinte (2º ano)')
+    && str_contains((string) $ordem(1, 3), '3º ANO A'));
+afirmar('ordem das séries: voltar de série é recusado', $ordem(3, 2) !== null && $ordem(3, 1) !== null && $ordem(2, 9) !== null);
+afirmar('ordem das séries: quem passou não vai para outra turma da mesma série', $ordem(1, 9) !== null);
+afirmar('ordem das séries: quem passou não fica na turma quando a escola tem a série seguinte (nem "para ela mesma")',
+    str_contains((string) $ordem(1, 'manter'), 'série seguinte (2º ano)') && $ordem(1, 1) !== null && $ordem(5, 'manter') !== null);
+afirmar('ordem das séries: sem a série seguinte na escola, a turma pode ficar (e ser renomeada)',
+    $ordem(3, 'manter') === null && $ordem(7, 'manter') === null);
+afirmar('ordem das séries: quem repetiu fica na mesma série, em qualquer turma dela',
+    $ordem(1, 'manter', true) === null && $ordem(1, 9, true) === null && $ordem(1, 1, true) === null
+    && str_contains((string) $ordem(1, 2, true, 'BETO'), 'BETO (1º ANO A) repetiu o ano') && $ordem(3, 2, true) !== null);
+afirmar('ordem das séries: só conclui quem está na última série',
+    $ordem(5, 'concluiu') === null && $ordem(7, 'concluiu') === null
+    && str_contains((string) $ordem(1, 'concluiu'), 'última série') && $ordem(6, 'concluiu') !== null);
+afirmar('ordem das séries: transferido e "deixou a escola" valem de qualquer série',
+    $ordem(1, 'transferido') === null && $ordem(6, 'abandonou') === null);
+afirmar('ordem das séries: nome sem série (de um lado ou do outro) aceita qualquer destino',
+    $ordem(1, 8) === null && $ordem(8, 3) === null && $ordem(8, 'concluiu') === null && $ordem(8, 'manter') === null
+    && $ordem(8, 1, true) === null);
+afirmar('ordem das séries: a mensagem de um aluno diz o nome dele e a turma',
+    str_starts_with((string) $ordem(1, 3, false, 'ANA SILVA'), 'ANA SILVA (1º ANO A) passou de ano: só pode ir'));
+$nomesSemEtapa = [11 => '1A', 12 => '2A', 13 => '3A', 14 => '3H', 15 => '2B'];
+afirmar('ordem das séries: escola que escreve "1A".."3H": 1 -> 2 -> 3, e a 3ª conclui',
+    erroNaOrdemDasSeries(11, 12, false, $nomesSemEtapa) === null && erroNaOrdemDasSeries(11, 15, false, $nomesSemEtapa) === null
+    && erroNaOrdemDasSeries(11, 13, false, $nomesSemEtapa) !== null && erroNaOrdemDasSeries(13, 12, false, $nomesSemEtapa) !== null
+    && erroNaOrdemDasSeries(13, 'concluiu', false, $nomesSemEtapa) === null && erroNaOrdemDasSeries(14, 'concluiu', false, $nomesSemEtapa) === null
+    && erroNaOrdemDasSeries(12, 'concluiu', false, $nomesSemEtapa) !== null && erroNaOrdemDasSeries(12, 15, true, $nomesSemEtapa) === null);
+afirmar('ordem das séries: "3°A" e "1º ANO A" (jeitos da produção) também são lidos',
+    erroNaOrdemDasSeries(1, 2, false, [1 => '2°A', 2 => '3°A']) === null && erroNaOrdemDasSeries(2, 1, false, [1 => '2°A', 2 => '3°A']) !== null);
+afirmar('ordem das séries: com a 4ª série (curso técnico), a 3ª passa e a 4ª conclui',
+    erroNaOrdemDasSeries(1, 'concluiu', false, [1 => '3ª série A', 2 => '4ª série A']) !== null
+    && erroNaOrdemDasSeries(1, 2, false, [1 => '3ª série A', 2 => '4ª série A']) === null
+    && erroNaOrdemDasSeries(2, 'concluiu', false, [1 => '3ª série A', 2 => '4ª série A']) === null);
+$fundamentalCompleto = [1 => '1º ano A', 2 => '2º ano A', 3 => '3º ano A', 4 => '4º ano A', 5 => '5º ano A', 6 => '6º ano A',
+    7 => '7º ano A', 8 => '8º ano A', 9 => '9º ano A'];
+afirmar('ordem das séries: "9A" (sem etapa) vai para a 1ª série do Ensino Médio; no Fundamental completo, o 9º ano não volta para o 1º ano',
+    erroNaOrdemDasSeries(1, 2, false, [1 => '9A', 2 => '1ª Série A']) === null
+    && str_contains((string) erroNaOrdemDasSeries(9, 1, false, $fundamentalCompleto), 'série seguinte (1ª série do Ensino Médio)')
+    && erroNaOrdemDasSeries(9, 'manter', false, $fundamentalCompleto) === null);
+$semEtapaAte9 = [1 => '1A', 2 => '2A', 3 => '3A', 4 => '4A', 5 => '5A', 6 => '6A', 7 => '7A', 8 => '8A', 9 => '9A'];
+afirmar('ordem das séries: escola "1A".."9A": o 9A não volta para o 1A, pode ficar ou concluir',
+    erroNaOrdemDasSeries(9, 1, false, $semEtapaAte9) !== null && erroNaOrdemDasSeries(9, 'manter', false, $semEtapaAte9) === null
+    && erroNaOrdemDasSeries(9, 'concluiu', false, $semEtapaAte9) === null && erroNaOrdemDasSeries(8, 9, false, $semEtapaAte9) === null);
+$medioComGrau = [1 => '1°A', 2 => '2°A', 3 => '3°A'];
+$medioComAno = [1 => '1º ANO A', 2 => '2º ANO A', 3 => '3º ANO A'];
+afirmar('ordem das séries: Ensino Médio escrito "1°A".."3°A" ou "1º ANO A".."3º ANO A": a 3ª conclui, as outras não',
+    erroNaOrdemDasSeries(3, 'concluiu', false, $medioComGrau) === null && erroNaOrdemDasSeries(3, 'concluiu', false, $medioComAno) === null
+    && erroNaOrdemDasSeries(2, 'concluiu', false, $medioComGrau) !== null && erroNaOrdemDasSeries(1, 'concluiu', false, $medioComAno) !== null
+    && erroNaOrdemDasSeries(2, 3, false, $medioComGrau) === null && erroNaOrdemDasSeries(3, 1, false, $medioComAno) !== null);
+$fundamentalIIeMedio = [6 => '6º ANO A', 7 => '7º ANO A', 8 => '8º ANO A', 9 => '9º ANO A', 1 => '1º ANO A', 2 => '2º ANO A', 3 => '3º ANO A'];
+afirmar('ordem das séries: 6º ao 9º ano com o Médio escrito "1º ANO": o 9º vai para o 1º ANO e o 3º ANO conclui',
+    erroNaOrdemDasSeries(9, 1, false, $fundamentalIIeMedio) === null && erroNaOrdemDasSeries(9, 'manter', false, $fundamentalIIeMedio) !== null
+    && erroNaOrdemDasSeries(3, 'concluiu', false, $fundamentalIIeMedio) === null && erroNaOrdemDasSeries(9, 2, false, $fundamentalIIeMedio) !== null);
+$fundamentalEMedioSemEtapa = [8 => '8º ano A', 9 => '9º ano A', 1 => '1A', 2 => '2A', 3 => '3A'];
+afirmar('ordem das séries: 8º e 9º ano com o Médio "1A".."3A": o 9º vai para o 1A e o 3A conclui',
+    erroNaOrdemDasSeries(9, 1, false, $fundamentalEMedioSemEtapa) === null
+    && erroNaOrdemDasSeries(3, 'concluiu', false, $fundamentalEMedioSemEtapa) === null
+    && erroNaOrdemDasSeries(2, 'concluiu', false, $fundamentalEMedioSemEtapa) !== null);
+$ate5 = [1 => '1º ano A', 2 => '2º ano A', 3 => '3º ano A', 4 => '4º ano A', 5 => '5º ano A'];
+afirmar('ordem das séries: escola que vai até o 5º ano: o 5º conclui, o 4º não',
+    erroNaOrdemDasSeries(5, 'concluiu', false, $ate5) === null && erroNaOrdemDasSeries(4, 'concluiu', false, $ate5) !== null);
+afirmar('séries da escola: o "1º ano" só é Médio sem 4º/5º ano e sem turma escrita como Médio',
+    seriesDaEscola($medioComAno)[1]['nivel'] === 'EM' && seriesDaEscola($fundamentalCompleto)[1]['nivel'] === 'EF'
+    && seriesDaEscola([1 => '1º ANO A', 2 => '1ª Série A'])[1]['nivel'] === 'EF' && seriesDaEscola([1 => 'Sala Azul']) === []);
+afirmar('podeConcluir: com uma série acima na escola, não (mesmo sem a seguinte)',
+    !podeConcluir(serieDaTurma('1ª Série A'), [serieDaTurma('1ª Série A'), serieDaTurma('3ª Série A')])
+    && podeConcluir(serieDaTurma('5º ano A'), [serieDaTurma('4º ano A'), serieDaTurma('5º ano A')]));
+afirmar('sugestão: "3°A" do Médio conclui; "9A" na escola "1A".."9A" não volta para o 1A; o 5º ano sem 6º deixa a gestão escolher',
+    sugestaoDeDestino(['id_sala' => 3, 'nome_sala' => '3°A'], [['id_sala' => 1, 'nome_sala' => '1°A'], ['id_sala' => 3, 'nome_sala' => '3°A']])['destino'] === 'concluiu'
+    && sugestaoDeDestino(['id_sala' => 9, 'nome_sala' => '9A'], [['id_sala' => 1, 'nome_sala' => '1A'], ['id_sala' => 5, 'nome_sala' => '5A'],
+        ['id_sala' => 9, 'nome_sala' => '9A']])['destino'] === 'concluiu'
+    && sugestaoDeDestino(['id_sala' => 5, 'nome_sala' => '5º ano A'], [['id_sala' => 4, 'nome_sala' => '4º ano A'], ['id_sala' => 5, 'nome_sala' => '5º ano A']])['destino'] === null
+    && str_contains(sugestaoDeDestino(['id_sala' => 5, 'nome_sala' => '5º ano A'], [['id_sala' => 5, 'nome_sala' => '5º ano A']])['motivo'], 'concluíram'));
+afirmar('sugestão: do 9º ANO A para o 1º ANO A quando o Médio é escrito "1º ANO"',
+    sugestaoDeDestino(['id_sala' => 9, 'nome_sala' => '9º ANO A'], [['id_sala' => 8, 'nome_sala' => '8º ANO A'], ['id_sala' => 9, 'nome_sala' => '9º ANO A'],
+        ['id_sala' => 1, 'nome_sala' => '1º ANO A']])['destino'] === 1);
+afirmar('última série: 9º ano, 3ª série e, sem etapa, a maior da escola',
+    eUltimaSerie(serieDaTurma('9º A'), []) && !eUltimaSerie(serieDaTurma('5º A'), [serieDaTurma('5º A')])
+    && eUltimaSerie(serieDaTurma('3ª A'), [serieDaTurma('1ª A')]) && eUltimaSerie(serieDaTurma('2A'), [serieDaTurma('1A'), serieDaTurma('2A')])
+    && !eUltimaSerie(serieDaTurma('2A'), [serieDaTurma('3A')]));
+
+$alunosOrdem = [1 => [101, 102], 2 => [201], 3 => [301], 4 => [], 5 => [501], 6 => [], 7 => [701], 8 => [801], 9 => []];
+$nomesAlunosOrdem = [101 => 'ANA', 102 => 'BETO', 201 => 'CAIO', 301 => 'DAVI', 501 => 'EVA', 701 => 'FABI', 801 => 'GIL'];
+$planoOrdem = fn(array $turmas, array $excecoes = []) => planoDoEncerramento($alunosOrdem, $turmas, $excecoes, null, $nomesOrdem, $nomesAlunosOrdem);
+[$planoBom, $erroBom] = $planoOrdem(
+    [['id_sala' => 1, 'destino' => 2], ['id_sala' => 2, 'destino' => 3], ['id_sala' => 5, 'destino' => 6], ['id_sala' => 7, 'destino' => 'concluiu'],
+        ['id_sala' => 8, 'destino' => 1]],
+    [['id_aluno' => 102, 'destino' => 9, 'resultado' => 'reprovado']]);
+afirmar('plano na ordem das séries: 1º -> 2º, 2º -> 3º, 9º -> 1ª série, 3ª série conclui, quem repetiu vai para o 1º B',
+    $erroBom === null && $planoBom['mover'] === [101 => 2, 102 => 9, 201 => 3, 501 => 6, 801 => 1]
+    && $planoBom['sair'] === [701 => 'concluiu'] && $planoBom['reprovados'] === [102]);
+afirmar('plano na ordem das séries: turma pulando série é recusada com o nome da turma',
+    str_contains((string) $planoOrdem([['id_sala' => 1, 'destino' => 3]])[1], '1º ANO A'));
+afirmar('plano na ordem das séries: aluno voltando de série é recusado com o nome dele',
+    str_contains((string) $planoOrdem([['id_sala' => 1, 'destino' => 2]], [['id_aluno' => 301, 'destino' => 1]])[1], 'DAVI (3º ANO A)'));
+afirmar('plano na ordem das séries: "aprovado" vale como passou de ano; repetiu indo para a série seguinte, não',
+    $planoOrdem([], [['id_aluno' => 101, 'destino' => 9, 'resultado' => 'aprovado']])[1] !== null
+    && str_contains((string) $planoOrdem([], [['id_aluno' => 101, 'destino' => 2, 'resultado' => 'reprovado']])[1], 'ANA (1º ANO A) repetiu'));
+afirmar('plano na ordem das séries: a escolha da turma não é conferida quando todos os alunos dela têm exceção',
+    $planoOrdem([['id_sala' => 1, 'destino' => 3]], [['id_aluno' => 101, 'destino' => 2], ['id_aluno' => 102, 'destino' => 'manter', 'resultado' => 'reprovado']])[1] === null);
+afirmar('plano na ordem das séries: concluir fora da última série é recusado', $planoOrdem([['id_sala' => 2, 'destino' => 'concluiu']])[1] !== null);
+afirmar('plano sem os nomes das turmas: não confere as séries (como antes)',
+    planoDoEncerramento($alunosOrdem, [['id_sala' => 1, 'destino' => 3]], [])[1] === null);
+
 afirmar('nome de aluno: maiúsculas com acento, sem espaço sobrando',
     nomeDeAlunoPadronizado("  joão  da conceição ") === 'JOÃO DA CONCEIÇÃO'
     && nomeDeAlunoPadronizado("kleberson duarte\tsantos") === 'KLEBERSON DUARTE SANTOS'

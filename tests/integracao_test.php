@@ -3100,13 +3100,35 @@ verificar('quem já está no ano novo não aparece na tela do fim do ano', $hugo
 $r = post('escola/encerrarAnoLetivo.php', ['ano_novo' => $anoNovoHelen - 1, 'turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c]]], $t3);
 verificar('o ano novo não é livre: só o seguinte ao ano a encerrar (422)', $r['status'] === 422
     && str_contains((string) ($r['json']['mensagem'] ?? ''), 'Ano letivo novo inválido'), $r['texto']);
+
+// Os destinos seguem a ordem das séries: Iara vai do 9º ano para a 1ª série; Jonas repete no 6º D (outra letra).
+[$sala1emE, $sala6d] = [$turmaCiclo('1ª Série E'), $turmaCiclo('6º D')];
+[$iara, $jonas] = [$alunoCiclo($sala9c, 'Iara Nove'), $alunoCiclo($sala6c, 'Jonas Outra Letra')];
+verificar('turmas e alunos da ordem das séries criados', min($sala1emE, $sala6d, $iara, $jonas) > 0);
+$recusado = function (string $descricao, array $pedido, string $trecho) use ($t3, $beto) {
+    $r = post('escola/encerrarAnoLetivo.php', $pedido, $t3);
+    verificar($descricao, $r['status'] === 422 && str_contains((string) ($r['json']['mensagem'] ?? ''), $trecho)
+        && (int) valor("SELECT COUNT(*) FROM tb_matricula WHERE id_aluno = ? AND fim IS NOT NULL", [$beto]) === 0, $r['texto']);
+};
+$recusado('ordem das séries: o 6º C não pula para o 9º C (422 com a turma)',
+    ['turmas' => [['id_sala' => $sala6c, 'destino' => $sala9c]]], 'turma 6º C passaram de ano: só podem ir para uma turma da série seguinte (7º ano)');
+$recusado('ordem das séries: aluno do 9º ano não volta para o 6º C (422 com o nome)',
+    ['turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c]], 'excecoes' => [['id_aluno' => $iara, 'destino' => $sala6c]]], 'IARA NOVE (9º C)');
+$recusado('ordem das séries: quem repetiu não vai para a série seguinte',
+    ['turmas' => [], 'excecoes' => [['id_aluno' => $jonas, 'destino' => $sala7c, 'resultado' => 'reprovado']]], 'JONAS OUTRA LETRA (6º C) repetiu o ano');
+$recusado('ordem das séries: o 6º C não conclui (não é a última série)',
+    ['turmas' => [['id_sala' => $sala6c, 'destino' => 'concluiu']]], 'última série');
+$recusado('ordem das séries: o 6º C não fica na turma com a escola tendo o 7º ano',
+    ['turmas' => [['id_sala' => $sala6c, 'destino' => 'manter'], ['id_sala' => $sala9c, 'destino' => 'concluiu']]], 'série seguinte (7º ano)');
+
 $r = post('escola/encerrarAnoLetivo.php', [
     'turmas' => [['id_sala' => $sala6c, 'destino' => $sala7c], ['id_sala' => $sala9c, 'destino' => 'concluiu']],
-    'excecoes' => [['id_aluno' => $beto, 'destino' => 'manter', 'resultado' => 'reprovado']],
+    'excecoes' => [['id_aluno' => $beto, 'destino' => 'manter', 'resultado' => 'reprovado'], ['id_aluno' => $iara, 'destino' => $sala1emE],
+        ['id_aluno' => $jonas, 'destino' => $sala6d, 'resultado' => 'reprovado']],
     'encerrar_turmas_vazias' => true,
 ], $t3);
 verificar('encerrar o ano: o 6º C sobe, o Beto repete, o Caio conclui e o 9º C (vazio) é encerrado', $r['status'] === 200
-    && ($r['json']['dados']['reprovados'] ?? null) === 1 && ($r['json']['dados']['sairam'] ?? null) === 1
+    && ($r['json']['dados']['reprovados'] ?? null) === 2 && ($r['json']['dados']['sairam'] ?? null) === 1
     && ($r['json']['dados']['turmas_encerradas'] ?? null) === 1 && ($r['json']['dados']['movidos'] ?? 0) >= 3, $r['texto']);
 verificar('no banco: Ana, Eva e Gil no 7º C; Beto no 6º C; Caio concluiu; 9º C encerrada',
     (int) valor("SELECT COUNT(*) FROM tb_aluno WHERE id_aluno IN (?, ?, ?) AND id_sala = ?", [$ana, $eva, $gil, $sala7c]) === 3
@@ -3119,6 +3141,11 @@ verificar('matrículas: Beto "reprovado" e de novo no 6º C no ano novo; Ana "ap
     && valor("SELECT id_sala || ':' || ano_letivo FROM tb_matricula WHERE id_aluno = ? AND fim IS NULL", [$ana]) === "$sala7c:$anoNovoHelen"
     && valor("SELECT resultado FROM tb_matricula WHERE id_aluno = ? AND fim IS NOT NULL ORDER BY id_matricula DESC LIMIT 1", [$ana]) === 'aprovado'
     && valor("SELECT resultado FROM tb_matricula WHERE id_aluno = ?", [$caio]) === 'concluiu');
+verificar('ordem das séries: Iara do 9º ano na 1ª série ("aprovado"); Jonas repete no 6º D ("reprovado")', valor("
+    SELECT string_agg(id_sala || ':' || COALESCE(resultado, 'aberta'), ',' ORDER BY id_matricula) FROM tb_matricula WHERE id_aluno = ?", [$iara])
+    === "$sala9c:aprovado,$sala1emE:aberta"
+    && valor("SELECT string_agg(id_sala || ':' || COALESCE(resultado, 'aberta'), ',' ORDER BY id_matricula) FROM tb_matricula WHERE id_aluno = ?", [$jonas])
+    === "$sala6c:reprovado,$sala6d:aberta");
 verificar('a escola guarda o ano encerrado', (int) valor("SELECT ano_letivo_encerrado FROM tb_configuracao_escola WHERE id_escola = ?", [$idHelen]) === $anoNovoHelen - 1);
 verificar('o encerramento não mexe em quem já estava no ano novo: Hugo no 6º C, só com a matrícula do ano novo',
     (int) valor("SELECT id_sala FROM tb_aluno WHERE id_aluno = ?", [$hugo]) === $sala6c
@@ -3142,6 +3169,33 @@ verificar('o painel da coordenação não tem lembrete do ano letivo', $r['statu
 $r = post('user/dashboard.php', [], $t3);
 verificar('o painel não lista a turma encerrada', $r['status'] === 200
     && !in_array($sala9c, array_map('intval', array_column($r['json']['dados']['turmas'] ?? [], 'id_sala')), true), $r['texto']);
+
+// Ensino Médio escrito "1°A".."3°A" (sem "série"): a 3ª conclui, as outras sobem uma série.
+$escolaMedio = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Escola do Médio') RETURNING id_escola");
+$idGestorMedio = (int) valor("INSERT INTO tb_coordenacao (nome_coordenacao, email_coordenacao, senha_coordenacao, id_escola, papel)
+    VALUES ('Gestão do Médio', 'gestao.medio@escola.test', ?, ?, 'gestor') RETURNING id_coordenacao", [password_hash('Senha@123', PASSWORD_BCRYPT), $escolaMedio]);
+$tMedio = $tokenNovo($idGestorMedio);
+$turmaMedio = fn(string $nome) => (int) (post('user/addSala.php', ['nome_sala' => $nome, 'periodo_sala' => 'Matutino',
+    'horario_inicio' => '07:00', 'horario_fim' => '12:20'], $tMedio)['json']['dados']['id_sala'] ?? 0);
+[$sala1m, $sala2m, $sala3m] = [$turmaMedio('1°A'), $turmaMedio('2°A'), $turmaMedio('3°A')];
+[$livia, $mauro, $nina] = [(int) ($novoAluno($tMedio, $sala1m, 'Livia Primeiro')['json']['dados']['id_aluno'] ?? 0),
+    (int) ($novoAluno($tMedio, $sala2m, 'Mauro Segundo')['json']['dados']['id_aluno'] ?? 0),
+    (int) ($novoAluno($tMedio, $sala3m, 'Nina Formanda')['json']['dados']['id_aluno'] ?? 0)];
+verificar('escola do Médio "1°A".."3°A" criada', min($sala1m, $sala2m, $sala3m, $livia, $mauro, $nina) > 0);
+$r = post('escola/anoLetivo.php', [], $tMedio);
+$sugestoesMedio = array_column(array_map(fn($t) => [$t['id_sala'], $t['sugestao']['destino'] ?? null], $r['json']['dados']['turmas'] ?? []), 1, 0);
+verificar('Médio "1°A".."3°A": a tela sugere 1°A -> 2°A, 2°A -> 3°A e o 3°A conclui', $r['status'] === 200
+    && ($sugestoesMedio[$sala1m] ?? null) === $sala2m && ($sugestoesMedio[$sala2m] ?? null) === $sala3m
+    && ($sugestoesMedio[$sala3m] ?? null) === 'concluiu', $r['texto']);
+$r = post('escola/encerrarAnoLetivo.php', ['turmas' => [['id_sala' => $sala2m, 'destino' => 'concluiu']]], $tMedio);
+verificar('Médio "1°A".."3°A": o 2°A não conclui (422)', $r['status'] === 422
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'turma 2°A não estão na última série'), $r['texto']);
+$r = post('escola/encerrarAnoLetivo.php', ['turmas' => [['id_sala' => $sala1m, 'destino' => $sala2m],
+    ['id_sala' => $sala2m, 'destino' => $sala3m], ['id_sala' => $sala3m, 'destino' => 'concluiu']]], $tMedio);
+verificar('Médio "1°A".."3°A": o 3°A conclui e as outras sobem', $r['status'] === 200
+    && (int) valor("SELECT id_sala FROM tb_aluno WHERE id_aluno = ?", [$livia]) === $sala2m
+    && (int) valor("SELECT id_sala FROM tb_aluno WHERE id_aluno = ?", [$mauro]) === $sala3m
+    && valor("SELECT situacao_aluno FROM tb_aluno WHERE id_aluno = ?", [$nina]) === 'concluiu', $r['texto']);
 
 // ------------------------------------------------------------ resultado
 $passaram = $total - count($falhas);
