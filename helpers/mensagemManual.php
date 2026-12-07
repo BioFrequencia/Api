@@ -111,8 +111,9 @@ function contatoDoCanal(array $responsavel, string $canal): ?string {
 /**
  * A prévia (e o que o envio vai gravar), sem banco: para cada destino, a
  * mensagem montada para aquele responsável, o contato e como ela sai -
- * 'automatico' (pelo provedor), 'link' (WhatsApp sem provedor: a
- * coordenação manda pelo link) ou 'fila' (e-mail sem provedor).
+ * 'automatico' (pelo provedor), 'link' (WhatsApp sem envio automático: a
+ * coordenação manda pelo link wa.me) ou 'fila' (e-mail sem envio
+ * automático: fica pendente, com o link mailto: para mandar por fora).
  *
  * @param array $aluno       ['nome', 'turma']
  * @param array $responsaveis id => ['nome_responsavel', 'telefone_responsavel', 'email_responsavel', 'parentesco'] (só os do aluno)
@@ -297,8 +298,12 @@ function registrarEEntregar(PDO $conexao, int $idAluno, int $idCoordenacao, stri
             // Por que falhou (o que o provedor respondeu, sem contato nem texto).
             'erro' => $linha['erro'] ?? null,
             'repetido' => $linha['repetido'],
-            // WhatsApp sem envio automático: o link pronto para a coordenação mandar.
-            'link' => str_starts_with((string) $linha['conteudo'], 'https://wa.me/') ? $linha['conteudo'] : null,
+            // Sem envio automático: o link pronto para a coordenação mandar
+            // (wa.me no WhatsApp, mailto: no e-mail).
+            'link' => $linha['status'] === 'pendente'
+                ? linkManualDaNotificacao($linha['canal'], 'pendente', (string) $linha['conteudo'],
+                    $linha['canal'] === 'whatsapp' ? $linha['contato'] : null, $linha['canal'] === 'email' ? $linha['contato'] : null, $linha['assunto'])
+                : null,
         ];
     }
     return ['resultados' => $resultados, 'resumo' => $resumo];

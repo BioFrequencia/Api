@@ -6,6 +6,7 @@ require_once __DIR__ . '/../helpers/validacao.php';
 require_once __DIR__ . '/../helpers/resposta.php';
 require_once __DIR__ . '/../helpers/escola.php';
 require_once __DIR__ . '/../helpers/notificacao.php';
+require_once __DIR__ . '/../helpers/contatoResponsavel.php';
 require_once __DIR__ . '/../Authentication/Authentication.php';
 
 /**
@@ -30,6 +31,11 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *
  * Desde a migração 015: remetente_envio (por onde saiu: o e-mail ou o número
  * da própria escola, o remetente do sistema ou "sistema" no WhatsApp).
+ *
+ * link: para a mensagem que não saiu sozinha (pendente ou com erro), o
+ * link para a coordenação mandar por fora - wa.me no WhatsApp, mailto: no
+ * e-mail (com o assunto e o texto). null quando já foi enviada ou falta o
+ * contato.
  *
  * Desde a migração 018 o responsável é o cadastro desta escola: nunca sai
  * aqui o de outra. O que ficou sem aluno não tem mais telefone nem e-mail
@@ -105,6 +111,8 @@ try {
         $n['nivel_alerta'] = $n['nivel_alerta'] !== null ? (int) $n['nivel_alerta'] : null;
         $n['id_coordenacao'] = $n['id_coordenacao'] !== null ? (int) $n['id_coordenacao'] : null;
         $n['forma_envio'] = $n['status_notificacao'] !== 'enviada' ? null : ($n['confirmado_em'] !== null ? 'manual' : 'sistema');
+        $n['link'] = linkManualDaNotificacao((string) $n['canal'], $n['status_notificacao'], (string) $n['mensagem'],
+            $n['telefone_responsavel'], $n['email_responsavel'], $n['assunto']);
         return $n;
     }, $stmt->fetchAll(PDO::FETCH_ASSOC));
 

@@ -2,6 +2,7 @@
 require_once __DIR__ . '/contatoResponsavel.php';
 require_once __DIR__ . '/canaisEnvio.php';
 require_once __DIR__ . '/indicadores.php';
+require_once __DIR__ . '/plano.php';
 
 /**
  * Avisos automáticos aos responsáveis, pelos canais de cada um (WhatsApp,
@@ -33,6 +34,13 @@ require_once __DIR__ . '/indicadores.php';
  * (migração 015, helpers/canaisEnvio.php): com eles, a mensagem sai do
  * e-mail e do número da escola. A escola é sempre a da turma do aluno -
  * nunca a de quem está logado nem a de outra escola.
+ *
+ * Plano da escola (helpers/plano.php): com a cobrança ligada, só o Pro tem
+ * envio automático. A decisão fica num lugar só, entregarMensagem: no
+ * Básico, o WhatsApp vira o link wa.me e o e-mail fica pendente com o link
+ * mailto: - mesmo que a escola tenha canal próprio. Todo caminho passa por
+ * lá (aviso de cada registro, aviso de limite, resumo, mensagem da
+ * coordenação e "Tentar de novo").
  */
 
 const NOMES_TIPO_AVISO = [
@@ -106,24 +114,41 @@ function escolaDoAlunoParaAviso(PDO $conexao, int $idAluno): ?array {
         'nome' => (string) $linha['nome_escola'],
         'email' => $linha['email_contato'] !== null && $linha['email_contato'] !== '' ? $linha['email_contato'] : null,
         'telefone' => $linha['telefone_contato'] !== null && $linha['telefone_contato'] !== '' ? $linha['telefone_contato'] : null,
-        'canais' => canaisParaEntrega($conexao, (int) $linha['id_escola']),
-    ];
+    ] + envioDaEscola($conexao, (int) $linha['id_escola']);
 }
 
 /** A escola do aluno para um aviso; se o aluno sumiu, a escola de quem registrou (sem contato). */
 function escolaParaAviso(PDO $conexao, int $idEscola, int $idAluno): array {
     return escolaDoAlunoParaAviso($conexao, $idAluno) ?? [
         'id_escola' => $idEscola, 'nome' => nomeDaEscolaParaAviso($conexao, $idEscola), 'email' => null, 'telefone' => null,
+    ] + envioDaEscola($conexao, $idEscola);
+}
+
+/**
+ * Como a escola envia: os canais próprios dela e se o plano libera o envio
+ * automático (com o motivo, quando não libera).
+ *
+ * @return array{canais: array, envio_automatico: bool, motivo_envio_manual: ?array}
+ */
+function envioDaEscola(PDO $conexao, int $idEscola): array {
+    $motivo = motivoDoEnvioManual($conexao, $idEscola);
+    return [
         'canais' => canaisParaEntrega($conexao, $idEscola),
+        'envio_automatico' => $motivo === null,
+        'motivo_envio_manual' => $motivo,
     ];
 }
 
 /**
  * Há envio automático para cada canal desta escola? O canal próprio dela
- * ou, sem ele, o do sistema. Sem nenhum, WhatsApp vira link e e-mail fica
- * na fila.
+ * ou, sem ele, o do sistema. Sem nenhum - ou com o plano sem envio
+ * automático (envio_automatico false) -, WhatsApp vira link e e-mail fica
+ * na fila com o link mailto:.
  */
 function provedoresConfigurados(?array $escola = null): array {
+    if (($escola['envio_automatico'] ?? true) === false) {
+        return ['whatsapp' => false, 'email' => false];
+    }
     return [
         'whatsapp' => ($escola['canais']['whatsapp'] ?? null) !== null
             || (trim((string) getenv('WHATSAPP_API_URL')) !== '' && trim((string) getenv('WHATSAPP_TOKEN')) !== ''),
@@ -207,6 +232,11 @@ function mensagemAvisoRegistro(string $escola, string $aluno, string $tipo, stri
  * @return array{0: string, 1: string, 2: ?string, 3: ?string}
  */
 function entregarMensagem(string $canal, array $responsavel, string $assunto, string $mensagem, ?string $chave = null, ?array $escola = null): array {
+    // O plano decide aqui, antes de qualquer provedor. Sem a escola (não
+    // acontece nos caminhos de hoje), vale a cobrança: ligada, envio manual.
+    if (!($escola['envio_automatico'] ?? !cobrancaAtiva())) {
+        return entregaManual($canal, $responsavel, $mensagem);
+    }
     $proprio = $escola['canais'][$canal] ?? null;
     if ($canal === 'whatsapp') {
         $telefone = telefoneParaWhatsapp($responsavel['telefone_responsavel'] ?? null);
@@ -236,6 +266,25 @@ function entregarMensagem(string $canal, array $responsavel, string $assunto, st
     }
     [$resultado, $motivo] = enviarEmailResponsavel($email, $assunto, $mensagem, $chave, $responderPara);
     return [$resultado, $mensagem, $motivo, $resultado === ENVIO_SEM_PROVEDOR ? null : remetenteDoSistema()];
+}
+
+/**
+ * Sem envio automático (plano Básico): nada vai ao provedor. O WhatsApp
+ * fica gravado como o link wa.me e o e-mail como o texto (a tela monta o
+ * link mailto:, linkManualDaNotificacao). Função pura.
+ *
+ * @return array{0: string, 1: string, 2: ?string, 3: ?string}
+ */
+function entregaManual(string $canal, array $responsavel, string $mensagem): array {
+    if ($canal === 'whatsapp') {
+        $telefone = telefoneParaWhatsapp($responsavel['telefone_responsavel'] ?? null);
+        return $telefone === null
+            ? [ENVIO_FALHOU, $mensagem, 'WhatsApp: o responsável não tem telefone com DDD.', null]
+            : [ENVIO_SEM_PROVEDOR, linkWhatsapp($telefone, $mensagem), null, null];
+    }
+    return trim((string) ($responsavel['email_responsavel'] ?? '')) === ''
+        ? [ENVIO_FALHOU, $mensagem, 'e-mail: o responsável não tem e-mail cadastrado.', null]
+        : [ENVIO_SEM_PROVEDOR, $mensagem, null, null];
 }
 
 /**

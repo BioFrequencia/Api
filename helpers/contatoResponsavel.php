@@ -20,8 +20,10 @@ require_once __DIR__ . '/provedores.php';
  *
  * Sem provedor - o estado de um TCC sem conta paga - a mensagem fica na
  * fila de Notificações com um link wa.me pronto, que a coordenação clica e
- * manda pelo WhatsApp dela. Funciona sem credencial nenhuma e não finge
- * um envio que não aconteceu.
+ * manda pelo WhatsApp dela; o e-mail pendente ganha um link mailto: com o
+ * assunto e o texto prontos. Funciona sem credencial nenhuma e não finge
+ * um envio que não aconteceu. É também o caminho do plano Básico
+ * (helpers/plano.php).
  *
  * Resultado gravado por mensagem: 'Enviado' (provedor aceitou),
  * 'Pendente' (sem provedor: fila manual) ou 'Erro' (havia provedor e o
@@ -42,6 +44,39 @@ function telefoneParaWhatsapp(?string $telefone): ?string {
 
 function linkWhatsapp(string $telefoneInternacional, string $mensagem): string {
     return 'https://wa.me/' . $telefoneInternacional . '?text=' . rawurlencode($mensagem);
+}
+
+/**
+ * "mailto:" com o assunto e o texto prontos: a coordenação clica e manda
+ * pelo e-mail dela (e-mail pendente, sem envio automático). Quebras de
+ * linha como %0D%0A (RFC 6068). Função pura.
+ */
+function linkEmail(string $email, string $assunto, string $mensagem): string {
+    $corpo = str_replace("\n", "\r\n", str_replace("\r\n", "\n", $mensagem));
+    return 'mailto:' . str_replace('%40', '@', rawurlencode(trim($email)))
+        . '?subject=' . rawurlencode($assunto) . '&body=' . rawurlencode($corpo);
+}
+
+/**
+ * O link para a coordenação mandar por fora uma mensagem que não saiu
+ * sozinha (pendente ou com erro): wa.me no WhatsApp, mailto: no e-mail.
+ * null quando já foi enviada ou falta o contato. Função pura.
+ */
+function linkManualDaNotificacao(string $canal, string $status, string $mensagem, ?string $telefone, ?string $email, ?string $assunto): ?string {
+    if ($status === 'enviada') {
+        return null;
+    }
+    $texto = textoDaMensagemGravada($mensagem);
+    if ($canal === 'email') {
+        $email = trim((string) $email);
+        $assunto = trim((string) $assunto);
+        return $email === '' ? null : linkEmail($email, $assunto === '' ? 'Aviso da escola' : $assunto, $texto);
+    }
+    if (str_starts_with($mensagem, 'https://wa.me/')) {
+        return $mensagem;
+    }
+    $numero = telefoneParaWhatsapp($telefone);
+    return $numero === null ? null : linkWhatsapp($numero, $texto);
 }
 
 /**

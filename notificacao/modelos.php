@@ -19,10 +19,14 @@ $variaveis = [];
 foreach (VARIAVEIS_DA_MENSAGEM as $variavel => $descricao) {
     $variaveis[] = ['variavel' => '{' . $variavel . '}', 'descricao' => $descricao];
 }
+// O canal próprio da escola ou, sem ele, o do sistema - se o plano liberar.
+$envio = envioDaEscola($conexao, $idEscola);
 enviarSucesso("Modelos carregados.", [
     'modelos' => MODELOS_DE_MENSAGEM,
     'variaveis' => $variaveis,
     'maximo' => MENSAGEM_MANUAL_MAXIMO,
-    // O canal próprio da escola ou, sem ele, o do sistema.
-    'provedores' => provedoresConfigurados(['canais' => canaisParaEntrega($conexao, $idEscola)]),
+    'provedores' => provedoresConfigurados($envio),
+    // Plano Básico (cobrança ligada): sem envio automático, e o porquê.
+    'envio_automatico' => $envio['envio_automatico'],
+    'motivo_envio_manual' => $envio['motivo_envio_manual'],
 ]);

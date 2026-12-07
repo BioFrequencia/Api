@@ -66,6 +66,12 @@ services:
       SMTP_REMETENTE: ${SMTP_REMETENTE:-}
       WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
       WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+      COBRANCA_ATIVA: ${COBRANCA_ATIVA:-}
+      ASAAS_API_URL: ${ASAAS_API_URL:-}
+      ASAAS_API_KEY: ${ASAAS_API_KEY:-}
+      ASAAS_WEBHOOK_TOKEN: ${ASAAS_WEBHOOK_TOKEN:-}
+      ASAAS_CARTEIRA_SOCIO: ${ASAAS_CARTEIRA_SOCIO:-}
+      ASAAS_PERCENTUAL_SOCIO: ${ASAAS_PERCENTUAL_SOCIO:-}
     ports: ["127.0.0.1:8080:8080"]
     healthcheck:
       test: ["CMD", "php", "-r", "exit(str_contains((string) @file_get_contents('http://127.0.0.1:8080/health.php'), '\"sucesso\":true') ? 0 : 1);"]
