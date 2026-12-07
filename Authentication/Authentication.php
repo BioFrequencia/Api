@@ -38,8 +38,9 @@ function sessaoAtual(): ?string {
  * com 401 caso o token não venha, esteja expirado ou seja inválido.
  *
  * Com a cobrança ligada, é também aqui que a escola sem plano pago é
- * bloqueada (403 "assinatura_necessaria", helpers/acesso.php): todo
- * endpoint com login passa por este ponto.
+ * bloqueada (403 "assinatura_necessaria", helpers/acesso.php) e o
+ * software desktop fora do Pro recusado (403 "recurso_do_plano_pro"):
+ * todo endpoint com login passa por este ponto.
  */
 function autenticar(){
     $authHeader = obterCabecalhoAuthorization();
@@ -81,5 +82,6 @@ function autenticar(){
     }
     global $conexao;
     exigirAcessoDaEscola($conexao, (int) $decoded->sub);
+    exigirPlanoDoDesktop($conexao, (int) $decoded->sub);
     return $decoded->sub;
 }

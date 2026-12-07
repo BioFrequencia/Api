@@ -2,12 +2,13 @@
 /**
  * Planos da escola (migração 019). O plano é da ESCOLA, nunca da conta.
  *
- *   Básico (R$ 300/mês)  tudo do sistema; os avisos aos responsáveis saem
- *                        pela própria escola: o link wa.me pronto no
- *                        WhatsApp e o link mailto: no e-mail.
- *   Pro    (R$ 500/mês)  tudo do Básico + envio AUTOMÁTICO por e-mail e
- *                        WhatsApp (aviso de cada registro, aviso de limite,
- *                        resumo às famílias e as mensagens da coordenação).
+ *   Básico (R$ 300/mês ou R$ 3.000/ano)  o sistema completo pelo site e pelo
+ *        tablet; os avisos aos responsáveis saem pela própria escola (link
+ *        wa.me no WhatsApp e mailto: no e-mail), com um clique. Até 5 contas
+ *        ativas na equipe.
+ *   Pro    (R$ 450/mês ou R$ 4.500/ano)  tudo do Básico + envio AUTOMÁTICO
+ *        por e-mail e WhatsApp (cada registro, alertas, resumo semanal ou
+ *        mensal), o software desktop para Windows e até 15 contas ativas.
  *
  * Preço e o que cada plano libera ficam aqui, no código: mudar é um deploy
  * revisado. O banco (tb_assinatura) diz só em que situação a escola está.
@@ -28,16 +29,38 @@ require_once __DIR__ . '/tempo.php';
 const PLANOS = [
     'basico' => [
         'nome' => 'Básico',
-        'preco' => 300.00,
-        'descricao' => 'Tudo do BioFrequência. Os avisos aos responsáveis ficam prontos em Notificações, e a escola manda pelo WhatsApp ou pelo e-mail dela com um clique.',
-        'recursos' => ['envio_automatico' => false],
+        'preco_mensal' => 300.00,
+        'preco_anual' => 3000.00,
+        'limite_contas' => 5,
+        'descricao' => 'Tudo do BioFrequência pelo site e pelo tablet. Os avisos aos responsáveis ficam prontos em Notificações, e a escola manda pelo WhatsApp ou pelo e-mail dela com um clique.',
+        'textos' => [
+            'Sistema completo pelo site e pelo tablet',
+            'Avisos às famílias enviados pela equipe com um clique',
+            'Até 5 contas na equipe',
+        ],
+        'recursos' => ['envio_automatico' => false, 'software_desktop' => false],
     ],
     'pro' => [
         'nome' => 'Pro',
-        'preco' => 500.00,
-        'descricao' => 'Tudo do Básico, e os avisos saem sozinhos por e-mail e WhatsApp: a cada registro, ao passar do limite, o resumo às famílias e as mensagens da coordenação.',
-        'recursos' => ['envio_automatico' => true],
+        'preco_mensal' => 450.00,
+        'preco_anual' => 4500.00,
+        'limite_contas' => 15,
+        'descricao' => 'Tudo do Básico, e os avisos saem sozinhos por e-mail e WhatsApp, com o software desktop para Windows.',
+        'textos' => [
+            'Tudo do Básico',
+            'Envio automático de e-mail e WhatsApp às famílias: cada registro, alertas e resumo semanal ou mensal',
+            'Software desktop para Windows',
+            'Até 15 contas na equipe',
+            'Assistente com IA (em breve)',
+        ],
+        'recursos' => ['envio_automatico' => true, 'software_desktop' => true],
     ],
+];
+
+/** Ciclos de cobrança: o nome no Asaas e como aparece. Mudar de ciclo é cancelar e assinar de novo. */
+const CICLOS = [
+    'mensal' => ['asaas' => 'MONTHLY', 'nome' => 'Mensal', 'sufixo' => '/mês', 'cobranca' => 'mensalidade'],
+    'anual' => ['asaas' => 'YEARLY', 'nome' => 'Anual', 'sufixo' => '/ano', 'cobranca' => 'anuidade'],
 ];
 
 const SITUACOES_ASSINATURA = ['sem_assinatura', 'aguardando_pagamento', 'ativa', 'em_atraso', 'cancelada', 'cortesia'];
@@ -100,9 +123,31 @@ function somarDias(string $data, int $dias): string {
     return (new DateTimeImmutable($data))->modify(($dias >= 0 ? '+' : '') . $dias . ' days')->format('Y-m-d');
 }
 
-/** O plano que um pagamento deste valor paga: o Pro a partir do preço do Pro. Função pura. */
-function planoPeloValor(float $valor): string {
-    return $valor >= PLANOS['pro']['preco'] - 0.005 ? 'pro' : 'basico';
+/** O mesmo dia do ano seguinte (29/02 -> 28/02). Função pura. */
+function anoSeguinte(string $data): string {
+    $dia = new DateTimeImmutable($data);
+    $ano = (int) $dia->format('Y') + 1;
+    $ultimoDia = (int) (new DateTimeImmutable("$ano-" . $dia->format('m') . '-01'))->format('t');
+    return $dia->setDate($ano, (int) $dia->format('n'), min((int) $dia->format('j'), $ultimoDia))->format('Y-m-d');
+}
+
+/** O fim do período que um pagamento com vencimento em $data cobre. Função pura. */
+function periodoSeguinte(string $data, string $ciclo): string {
+    return $ciclo === 'anual' ? anoSeguinte($data) : mesSeguinte($data);
+}
+
+function precoDoPlano(string $plano, string $ciclo): float {
+    return PLANOS[$plano][$ciclo === 'anual' ? 'preco_anual' : 'preco_mensal'];
+}
+
+/** O plano que um pagamento deste valor paga, no ciclo: o Pro a partir do preço do Pro. Função pura. */
+function planoPeloValor(float $valor, string $ciclo = 'mensal'): string {
+    return $valor >= precoDoPlano('pro', $ciclo) - 0.005 ? 'pro' : 'basico';
+}
+
+/** Contas ativas que a equipe da escola pode ter no plano (gestão + coordenação). */
+function limiteDeContasDoPlano(string $plano): int {
+    return PLANOS[$plano]['limite_contas'];
 }
 
 /**
@@ -118,7 +163,7 @@ function planoPeloValor(float $valor): string {
  *  - troca do Pro para o Básico pedida: o Pro vale até o fim do período pago;
  *  - o resto (sem assinatura, aguardando o primeiro pagamento, Básico): Básico.
  *
- * @return array{plano_efetivo: string, recursos: array{envio_automatico: bool}, em_carencia: bool,
+ * @return array{plano_efetivo: string, recursos: array{envio_automatico: bool, software_desktop: bool}, em_carencia: bool,
  *               carencia_ate: ?string, motivo_envio_manual: ?array{codigo: string, texto: string}}
  */
 function direitosDaEscola(?array $assinatura, bool $cobrancaAtiva, string $hoje): array {
@@ -280,16 +325,21 @@ function mensagemDoAcesso(array $acesso, bool $gestao): ?string {
     return null;
 }
 
-/** Os planos para a tela: nome, preço e o que liberam. Função pura. */
+/** Os planos para a tela: nome, preços, textos e o que liberam. preco/preco_texto: o mensal. Função pura. */
 function planosParaTela(): array {
     $planos = [];
     foreach (PLANOS as $chave => $plano) {
         $planos[] = [
             'plano' => $chave,
             'nome' => $plano['nome'],
-            'preco' => $plano['preco'],
-            'preco_texto' => precoBr($plano['preco']) . '/mês',
+            'preco' => $plano['preco_mensal'],
+            'preco_texto' => precoBr($plano['preco_mensal']) . CICLOS['mensal']['sufixo'],
+            'preco_mensal' => $plano['preco_mensal'],
+            'preco_anual' => $plano['preco_anual'],
+            'preco_anual_texto' => precoBr($plano['preco_anual']) . CICLOS['anual']['sufixo'],
+            'limite_contas' => $plano['limite_contas'],
             'descricao' => $plano['descricao'],
+            'textos' => $plano['textos'],
             'recursos' => $plano['recursos'],
         ];
     }
@@ -329,6 +379,7 @@ function resumoDaAssinatura(?array $assinatura, bool $cobrancaAtiva, string $hoj
         'cobranca_ativa' => $cobrancaAtiva,
         'plano' => $assinatura['plano'] ?? null,
         'plano_pendente' => $assinatura['plano_pendente'] ?? null,
+        'ciclo' => $assinatura['ciclo'] ?? null,
         'situacao' => $assinatura['situacao'] ?? 'sem_assinatura',
     ] + $acesso + ['mensagem_acesso' => mensagemDoAcesso($acesso, $gestao)] + $direitos + [
         'link_pagamento' => $assinatura['link_pagamento'] ?? null,
@@ -336,6 +387,7 @@ function resumoDaAssinatura(?array $assinatura, bool $cobrancaAtiva, string $hoj
         'pago_ate' => $assinatura['pago_ate'] ?? null,
         'em_atraso_desde' => $assinatura['em_atraso_desde'] ?? null,
         'carencia_dias' => CARENCIA_DIAS,
+        'limite_contas' => $cobrancaAtiva ? limiteDeContasDoPlano($direitos['plano_efetivo']) : null,
         'planos' => planosParaTela(),
     ];
     if ($comPagador) {
@@ -350,7 +402,7 @@ function resumoDaAssinatura(?array $assinatura, bool $cobrancaAtiva, string $hoj
 
 // ---------------------------------------------------------------- banco
 
-const COLUNAS_ASSINATURA = "id_escola, plano, plano_pendente, situacao, asaas_cliente_id, asaas_assinatura_id, cobranca_atual_id,
+const COLUNAS_ASSINATURA = "id_escola, plano, plano_pendente, ciclo, situacao, asaas_cliente_id, asaas_assinatura_id, cobranca_atual_id,
     link_pagamento, to_char(vencimento, 'YYYY-MM-DD') AS vencimento, to_char(pago_ate, 'YYYY-MM-DD') AS pago_ate,
     to_char(em_atraso_desde, 'YYYY-MM-DD') AS em_atraso_desde, pagador_cpf_cnpj, pagador_nome, pagador_email, observacao,
     to_char(atualizado_em, 'YYYY-MM-DD HH24:MI:SS') AS atualizado_em, atualizado_por";
@@ -430,4 +482,32 @@ function motivoDoEnvioManual(PDO $conexao, int $idEscola): ?array {
 
 function envioAutomaticoLiberado(PDO $conexao, int $idEscola): bool {
     return motivoDoEnvioManual($conexao, $idEscola) === null;
+}
+
+/** O plano que vale hoje para a escola ('basico' ou 'pro'); com a cobrança desligada, 'pro' sem ler o banco. */
+function planoEfetivoNoBanco(PDO $conexao, int $idEscola): string {
+    if (!cobrancaAtiva()) {
+        return 'pro';
+    }
+    return direitosDaEscola(linhaDaAssinatura($conexao, $idEscola), true, hojeNaEscola())['plano_efetivo'];
+}
+
+/**
+ * Se dá para ativar mais uma conta na equipe (função pura): null quando dá;
+ * senão o corpo do erro "limite_de_contas". $emUso: contas ativas hoje.
+ */
+function limiteDeContasAtingido(string $planoEfetivo, int $emUso): ?array {
+    $limite = limiteDeContasDoPlano($planoEfetivo);
+    return $emUso < $limite ? null
+        : ['codigo' => 'limite_de_contas', 'limite' => $limite, 'em_uso' => $emUso, 'plano_efetivo' => $planoEfetivo];
+}
+
+/** A mensagem do limite de contas (função pura). */
+function mensagemDoLimiteDeContas(array $limite): string {
+    $plano = PLANOS[$limite['plano_efetivo']]['nome'];
+    return "O plano $plano permite até {$limite['limite']} contas ativas na equipe da escola (gestão e coordenação), e a escola já tem {$limite['em_uso']}. "
+        . ($limite['plano_efetivo'] === 'pro'
+            ? 'Para liberar mais uma, desative uma conta que não é mais usada.'
+            : 'Para liberar mais uma, desative uma conta que não é mais usada ou mude para o Pro (até ' . limiteDeContasDoPlano('pro') . ' contas) em Escola › Plano.')
+        . ' Nenhuma conta foi desativada.';
 }

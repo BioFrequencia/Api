@@ -14,12 +14,14 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * plano: o resumo do plano da escola, para o site e os apps decidirem para
  * onde levar quem entrou e mostrarem o selo e os avisos sem outra chamada
  * (os detalhes em assinatura/situacao.php):
- *   { cobranca_ativa, plano_efetivo, situacao, envio_automatico,
+ *   { cobranca_ativa, plano_efetivo, situacao, ciclo, envio_automatico,
+ *     software_desktop, limite_contas,
  *     acesso: "liberado"|"bloqueado", motivo_acesso, mensagem_acesso,
  *     acesso_ate, em_teste, teste_ate, dias_restantes_teste,
  *     em_carencia, carencia_ate, link_pagamento, pode_gerenciar }
  * Com acesso "bloqueado", os outros endpoints da escola respondem 403
- * "assinatura_necessaria" (helpers/acesso.php); este continua aberto.
+ * "assinatura_necessaria" (helpers/acesso.php); este continua aberto,
+ * também para o software desktop fora do Pro (software_desktop false).
  */
 $idCoordenacao = (int) autenticar();
 
@@ -34,7 +36,10 @@ try {
         'cobranca_ativa' => $plano['cobranca_ativa'],
         'plano_efetivo' => $plano['plano_efetivo'],
         'situacao' => $plano['situacao'],
+        'ciclo' => $plano['ciclo'],
         'envio_automatico' => $plano['recursos']['envio_automatico'],
+        'software_desktop' => $plano['recursos']['software_desktop'],
+        'limite_contas' => $plano['limite_contas'],
         'acesso' => $plano['acesso'],
         'motivo_acesso' => $plano['motivo_acesso'],
         'mensagem_acesso' => $plano['mensagem_acesso'],

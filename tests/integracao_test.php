@@ -3261,7 +3261,9 @@ verificar('situação do plano sem a cobrança: tudo liberado, nada a pagar', $r
     && ($r['json']['dados']['cobranca_ativa'] ?? null) === false && ($r['json']['dados']['plano_efetivo'] ?? '') === 'pro'
     && ($r['json']['dados']['recursos']['envio_automatico'] ?? null) === true && array_key_exists('motivo_envio_manual', $r['json']['dados'] ?? [])
     && $r['json']['dados']['motivo_envio_manual'] === null && ($r['json']['dados']['pode_gerenciar'] ?? null) === true
-    && array_column($r['json']['dados']['planos'] ?? [], 'preco', 'plano') == ['basico' => 300, 'pro' => 500], $r['texto']);
+    && array_column($r['json']['dados']['planos'] ?? [], 'preco', 'plano') == ['basico' => 300, 'pro' => 450]
+    && array_column($r['json']['dados']['planos'] ?? [], 'preco_anual', 'plano') == ['basico' => 3000, 'pro' => 4500]
+    && array_column($r['json']['dados']['planos'] ?? [], 'limite_contas', 'plano') == ['basico' => 5, 'pro' => 15], $r['texto']);
 $r = post('assinatura/assinar.php', $pedidoPro, $tPlano1);
 verificar('assinar com a cobrança desligada: 409 cobranca_desligada, nada no Asaas nem no banco', $r['status'] === 409
     && ($r['json']['dados']['codigo'] ?? '') === 'cobranca_desligada' && pedidosAoAsaas() === []
@@ -3393,9 +3395,9 @@ $criacao = array_values(array_filter($pedidosAsaas, fn($p) => $p['metodo'] === '
 $clienteCriado = array_values(array_filter($pedidosAsaas, fn($p) => $p['metodo'] === 'POST' && $p['rota'] === '/customers'))[0] ?? [];
 verificar('Asaas: cliente "escola:1" com o CNPJ de quem paga', ($clienteCriado['corpo']['externalReference'] ?? '') === 'escola:1'
     && ($clienteCriado['corpo']['cpfCnpj'] ?? '') === '11222333000181', $clienteCriado);
-verificar('Asaas: assinatura mensal, forma de pagamento livre (UNDEFINED), R$ 500 e o split de 50% para a carteira do sócio',
+verificar('Asaas: assinatura mensal, forma de pagamento livre (UNDEFINED), R$ 450 e o split de 50% para a carteira do sócio',
     ($criacao['corpo']['billingType'] ?? '') === 'UNDEFINED' && ($criacao['corpo']['cycle'] ?? '') === 'MONTHLY'
-    && (float) ($criacao['corpo']['value'] ?? 0) === 500.0 && ($criacao['corpo']['nextDueDate'] ?? '') === $diaLocal(3)
+    && (float) ($criacao['corpo']['value'] ?? 0) === 450.0 && ($criacao['corpo']['nextDueDate'] ?? '') === $diaLocal(3)
     && count($criacao['corpo']['split'] ?? []) === 1 && ($criacao['corpo']['split'][0]['walletId'] ?? '') === getenv('ASAAS_CARTEIRA_SOCIO')
     && (float) ($criacao['corpo']['split'][0]['percentualValue'] ?? 0) === 50.0
     && ($criacao['corpo']['externalReference'] ?? '') === 'escola:1', $criacao);
@@ -3643,6 +3645,99 @@ verificar('com a cortesia, a escola 2 volta ao envio automático', ($r['json']['
 $r = $noCobranca('admin/atualizarAssinatura.php', ['id_escola' => 1, 'situacao' => 'ativa', 'plano' => 'pro', 'pago_ate' => $diaLocal(90)], $tPlanoAdmin);
 verificar('pagamento fora do Asaas (empenho): a equipe marca paga até a data', $r['status'] === 200
     && ($assinaturaDaEscola(1)['pago_ate'] ?? '') === $diaLocal(90) && ($r['json']['dados']['plano_efetivo'] ?? '') === 'pro', $r['texto']);
+
+secao('Planos e cobrança: assinatura anual, limite de contas e software desktop');
+$escola3 = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Escola Anual') RETURNING id_escola");
+$contaAnual = fn(string $email, string $papel, string $situacao) => (int) valor("INSERT INTO tb_coordenacao
+    (nome_coordenacao, email_coordenacao, senha_coordenacao, id_escola, papel, situacao, email_verificado_em)
+    VALUES (?, ?, ?, ?, ?, ?, NOW()) RETURNING id_coordenacao", ["Conta $email", $email, password_hash('Senha@123', PASSWORD_BCRYPT), $escola3, $papel, $situacao]);
+$idGestorAnual = $contaAnual('gestao@anual.test', 'gestor', 'ativo');
+foreach (range(1, 4) as $n) {
+    $contaAnual("coord$n@anual.test", 'coordenador', 'ativo');
+}
+$idPendenteAnual = $contaAnual('pendente@anual.test', 'coordenador', 'pendente');
+$idDesativadaAnual = $contaAnual('desativada@anual.test', 'coordenador', 'desativado');
+$tAnual = $tokenNovo($idGestorAnual);
+$desktop = ['X-BioFrequencia-Cliente: desktop'];
+$situacaoDaConta = fn(int $id) => (string) valor("SELECT situacao FROM tb_coordenacao WHERE id_coordenacao = ?", [$id]);
+$ativasAnual = fn() => (int) valor("SELECT count(*) FROM tb_coordenacao WHERE id_escola = ? AND situacao = 'ativo'", [$escola3]);
+
+$r = $noCobranca('assinatura/assinar.php', ['plano' => 'basico', 'ciclo' => 'anual', 'cpf_cnpj' => '11.222.333/0001-81',
+    'nome' => 'APM da Escola Anual', 'email' => 'apm@anual.test'], $tAnual);
+$assinatura3 = $assinaturaDaEscola($escola3);
+$criacao3 = array_values(array_filter(pedidosAoAsaas(), fn($p) => $p['metodo'] === 'POST' && $p['rota'] === '/subscriptions'
+    && ($p['corpo']['externalReference'] ?? '') === "escola:$escola3"))[0] ?? [];
+verificar('assinatura anual: 201 com ciclo "anual"; no Asaas YEARLY, R$ 3.000 e o split de 50% do sócio', $r['status'] === 201
+    && ($r['json']['dados']['ciclo'] ?? '') === 'anual' && valor("SELECT ciclo FROM tb_assinatura WHERE id_escola = ?", [$escola3]) === 'anual'
+    && ($criacao3['corpo']['cycle'] ?? '') === 'YEARLY' && (float) ($criacao3['corpo']['value'] ?? 0) === 3000.0
+    && count($criacao3['corpo']['split'] ?? []) === 1 && ($criacao3['corpo']['split'][0]['walletId'] ?? '') === getenv('ASAAS_CARTEIRA_SOCIO')
+    && (float) ($criacao3['corpo']['split'][0]['percentualValue'] ?? 0) === 50.0 && str_contains((string) ($r['json']['mensagem'] ?? ''), 'anuidade'), [$r['texto'], $criacao3]);
+verificar('ciclo inválido: 422 no campo "ciclo"', ($noCobranca('assinatura/assinar.php', ['ciclo' => 'semanal'] + $pedidoPro, $tAnual)['json']['dados']['campo'] ?? '') === 'ciclo');
+$sub3 = (string) ($assinatura3['asaas_assinatura_id'] ?? '');
+$paga3 = simularNoAsaas('/_simular/payments/' . ($assinatura3['cobranca_atual_id'] ?? ''), ['status' => 'CONFIRMED']);
+$avisoAsaas(['id' => 'evt_anual_1', 'event' => 'PAYMENT_CONFIRMED', 'payment' => $paga3]);
+$assinatura3 = $assinaturaDaEscola($escola3);
+verificar('anuidade paga: ativa e paga por um ano (até o mesmo dia do ano seguinte)', ($assinatura3['situacao'] ?? '') === 'ativa'
+    && ($assinatura3['pago_ate'] ?? '') === anoSeguinte($diaLocal(3)), $assinatura3);
+
+// Software desktop: só no Pro.
+$r = $noCobranca('user/dashboard.php', [], $tAnual, $desktop);
+verificar('desktop no Básico: 403 recurso_do_plano_pro com o caminho para o Pro', $r['status'] === 403
+    && ($r['json']['dados']['codigo'] ?? '') === 'recurso_do_plano_pro'
+    && ($r['json']['mensagem'] ?? '') === 'O software desktop faz parte do plano Pro. Use o BioFrequência pelo site ou mude para o Pro em Escola › Plano.', $r['texto']);
+$r = $noCobranca('conta/perfil.php', [], $tAnual, $desktop);
+verificar('desktop no Básico: perfil e situação do plano abertos (para mostrar o aviso)', $r['status'] === 200
+    && ($r['json']['dados']['plano']['software_desktop'] ?? null) === false && ($r['json']['dados']['plano']['limite_contas'] ?? 0) === 5
+    && ($r['json']['dados']['plano']['ciclo'] ?? '') === 'anual'
+    && $noCobranca('assinatura/situacao.php', [], $tAnual, $desktop)['status'] === 200, $r['texto']);
+verificar('Básico sem o cabeçalho do desktop (site): 200', $noCobranca('user/dashboard.php', [], $tAnual)['status'] === 200);
+verificar('desktop com a cobrança desligada: 200', post('user/dashboard.php', [], $tAnual, $desktop)['status'] === 200);
+
+// Limite de contas: Básico 5.
+$r = $noCobranca('escola/atualizarMembro.php', ['id_coordenacao' => $idPendenteAnual, 'acao' => 'aprovar'], $tAnual);
+verificar('Básico com 5 contas ativas: aprovar a 6ª é 409 limite_de_contas (limite 5, em uso 5) e nada muda', $r['status'] === 409
+    && ($r['json']['dados']['codigo'] ?? '') === 'limite_de_contas' && ($r['json']['dados']['limite'] ?? 0) === 5
+    && ($r['json']['dados']['em_uso'] ?? 0) === 5 && $situacaoDaConta($idPendenteAnual) === 'pendente' && $ativasAnual() === 5, $r['texto']);
+$r = $noCobranca('escola/atualizarMembro.php', ['id_coordenacao' => $idDesativadaAnual, 'acao' => 'reativar'], $tAnual);
+verificar('Básico no limite: reativar também é 409 limite_de_contas', $r['status'] === 409
+    && ($r['json']['dados']['codigo'] ?? '') === 'limite_de_contas' && $situacaoDaConta($idDesativadaAnual) === 'desativado', $r['texto']);
+$r = post('escola/atualizarMembro.php', ['id_coordenacao' => $idPendenteAnual, 'acao' => 'aprovar'], $tAnual);
+verificar('cobrança desligada: sem limite de contas', $r['status'] === 200 && $situacaoDaConta($idPendenteAnual) === 'ativo', $r['texto']);
+sql("UPDATE tb_coordenacao SET situacao = 'pendente' WHERE id_coordenacao = ?", [$idPendenteAnual]);
+$r = $noCobranca('admin/atualizarConta.php', ['id_coordenacao' => $idPendenteAnual, 'acao' => 'aprovar'], $tPlanoAdmin);
+verificar('equipe do sistema (ADMIN_EMAILS) aprova mesmo no limite', $r['status'] === 200 && $situacaoDaConta($idPendenteAnual) === 'ativo', $r['texto']);
+sql("UPDATE tb_coordenacao SET situacao = 'pendente' WHERE id_coordenacao = ?", [$idPendenteAnual]);
+
+// Troca de plano na anual: só na renovação.
+$r = $noCobranca('assinatura/trocarPlano.php', ['plano' => 'pro'], $tAnual);
+$troca3 = array_values(array_filter(pedidosAoAsaas(), fn($p) => $p['metodo'] === 'PUT' && $p['rota'] === "/subscriptions/$sub3"));
+verificar('anual Básico -> Pro: pendente até a renovação (continua Básico), com a mensagem da renovação', $r['status'] === 200
+    && ($r['json']['dados']['plano'] ?? '') === 'basico' && ($r['json']['dados']['plano_pendente'] ?? '') === 'pro'
+    && ($r['json']['dados']['plano_efetivo'] ?? '') === 'basico' && ($r['json']['dados']['ciclo'] ?? '') === 'anual'
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'renovação') && str_contains((string) ($r['json']['mensagem'] ?? ''), 'R$ 4.500,00'), $r['texto']);
+verificar('Asaas: a troca na anual manda o valor anual do Pro, sem o campo split', count($troca3) === 1
+    && (float) ($troca3[0]['corpo']['value'] ?? 0) === 4500.0 && !array_key_exists('split', $troca3[0]['corpo']), $troca3);
+verificar('trocar de ciclo pela troca de plano: 409 troca_de_ciclo (cancele e assine de novo)',
+    ($noCobranca('assinatura/trocarPlano.php', ['plano' => 'basico', 'ciclo' => 'mensal'], $tAnual)['json']['dados']['codigo'] ?? '') === 'troca_de_ciclo');
+$renovacao = simularNoAsaas("/_simular/subscriptions/$sub3/payments", ['dueDate' => $assinatura3['pago_ate'], 'status' => 'RECEIVED']);
+$avisoAsaas(['id' => 'evt_anual_2', 'event' => 'PAYMENT_RECEIVED', 'payment' => $renovacao]);
+$assinatura3 = $assinaturaDaEscola($escola3);
+verificar('renovação paga com o valor do Pro: vira Pro e paga por mais um ano', (float) ($renovacao['value'] ?? 0) === 4500.0
+    && ($assinatura3['plano'] ?? '') === 'pro' && $assinatura3['plano_pendente'] === null
+    && ($assinatura3['pago_ate'] ?? '') === anoSeguinte(anoSeguinte($diaLocal(3))), $assinatura3);
+
+verificar('desktop no Pro: 200', $noCobranca('user/dashboard.php', [], $tAnual, $desktop)['status'] === 200);
+$r = $noCobranca('escola/atualizarMembro.php', ['id_coordenacao' => $idPendenteAnual, 'acao' => 'aprovar'], $tAnual);
+$r2 = $noCobranca('escola/atualizarMembro.php', ['id_coordenacao' => $idDesativadaAnual, 'acao' => 'reativar'], $tAnual);
+verificar('Pro: aprova e reativa acima de 5', $r['status'] === 200 && $r2['status'] === 200 && $ativasAnual() === 7, [$r['texto'], $r2['texto']]);
+foreach (range(5, 12) as $n) {
+    $contaAnual("coord$n@anual.test", 'coordenador', 'ativo');
+}
+$idPendente2Anual = $contaAnual('pendente2@anual.test', 'coordenador', 'pendente');
+$r = $noCobranca('escola/atualizarMembro.php', ['id_coordenacao' => $idPendente2Anual, 'acao' => 'aprovar'], $tAnual);
+verificar('Pro com 15 contas ativas: aprovar a 16ª é 409 limite_de_contas (limite 15, em uso 15)', $r['status'] === 409
+    && ($r['json']['dados']['codigo'] ?? '') === 'limite_de_contas' && ($r['json']['dados']['limite'] ?? 0) === 15
+    && ($r['json']['dados']['em_uso'] ?? 0) === 15 && $situacaoDaConta($idPendente2Anual) === 'pendente', $r['texto']);
 
 // ------------------------------------------------------------ resultado
 $passaram = $total - count($falhas);

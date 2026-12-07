@@ -144,3 +144,55 @@ function exigirEnvioAutomaticoDoPlano(PDO $conexao, int $idEscola, bool $gestao)
         403, null, ['codigo' => 'recurso_do_plano_pro']
     );
 }
+
+/**
+ * Limite de contas ativas na equipe da escola pelo plano (Básico 5, Pro 15).
+ * Vale onde uma conta passa a ficar ativa numa escola: encerra com 409
+ * "limite_de_contas". Nunca desativa ninguém: a escola que já passou do
+ * limite (ex.: voltou ao Básico) fica como está e só não ativa outras.
+ * Só com a cobrança ligada; a equipe do sistema (ADMIN_EMAILS) não tem limite.
+ */
+function exigirVagaNaEquipe(PDO $conexao, int $idEscola, bool $administrador): void {
+    if (!cobrancaAtiva() || $administrador) {
+        return;
+    }
+    try {
+        $emUso = $conexao->prepare("SELECT count(*) FROM tb_coordenacao WHERE id_escola = ? AND situacao = 'ativo'");
+        $emUso->execute([$idEscola]);
+        $limite = limiteDeContasAtingido(planoEfetivoNoBanco($conexao, $idEscola), (int) $emUso->fetchColumn());
+    } catch (PDOException $erro) {
+        enviarErro("Erro no servidor ao conferir o plano da escola.", 500, $erro);
+    }
+    if ($limite !== null) {
+        enviarErro(mensagemDoLimiteDeContas($limite), 409, null, $limite);
+    }
+}
+
+/** Endpoints que o software desktop usa mesmo fora do Pro (para mostrar o aviso do plano). */
+const ENDPOINTS_DO_DESKTOP_SEM_PRO = ['conta/perfil.php', 'conta/sair.php', 'assinatura/situacao.php'];
+
+const TEXTO_DESKTOP_SO_NO_PRO = 'O software desktop faz parte do plano Pro. Use o BioFrequência pelo site ou mude para o Pro em Escola › Plano.';
+
+/** A requisição veio do software desktop (cabeçalho X-BioFrequencia-Cliente: desktop)? Função pura sobre $_SERVER. */
+function requisicaoDoDesktop(array $servidor): bool {
+    return mb_strtolower(trim((string) ($servidor['HTTP_X_BIOFREQUENCIA_CLIENTE'] ?? ''))) === 'desktop';
+}
+
+/** O software desktop é do Pro: encerra com 403 "recurso_do_plano_pro" fora dele (cobrança ligada, conta que não é da equipe do sistema). */
+function exigirPlanoDoDesktop(PDO $conexao, int $idCoordenacao): void {
+    if (!cobrancaAtiva() || !requisicaoDoDesktop($_SERVER) || in_array(endpointDaRequisicao(), ENDPOINTS_DO_DESKTOP_SEM_PRO, true)) {
+        return;
+    }
+    $conta = contaDaCoordenacao($conexao, $idCoordenacao);
+    if ($conta['administrador']) {
+        return;
+    }
+    try {
+        $plano = planoEfetivoNoBanco($conexao, $conta['id_escola']);
+    } catch (PDOException $erro) {
+        enviarErro("Erro no servidor ao conferir o plano da escola.", 500, $erro);
+    }
+    if ($plano !== 'pro') {
+        enviarErro(TEXTO_DESKTOP_SO_NO_PRO, 403, null, ['codigo' => 'recurso_do_plano_pro', 'recurso' => 'software_desktop']);
+    }
+}

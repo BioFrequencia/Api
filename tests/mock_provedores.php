@@ -183,9 +183,9 @@ if (str_starts_with($caminho, '/asaas/v3/')) {
         $split = $dados['split'] ?? null;
         $splitValido = is_array($split) && $split !== [] && array_filter($split, fn($s) => empty($s['walletId']) || !is_numeric($s['percentualValue'] ?? null)) === [];
         if (!isset($estado['clientes'][$dados['customer'] ?? '']) || ($dados['billingType'] ?? '') !== 'UNDEFINED'
-            || ($dados['cycle'] ?? '') !== 'MONTHLY' || !is_numeric($dados['value'] ?? null) || empty($dados['nextDueDate']) || !$splitValido) {
+            || !in_array($dados['cycle'] ?? '', ['MONTHLY', 'YEARLY'], true) || !is_numeric($dados['value'] ?? null) || empty($dados['nextDueDate']) || !$splitValido) {
             $status = 400;
-            $resposta = ['errors' => [['code' => 'invalid_object', 'description' => 'Assinatura inválida para o teste (cliente, UNDEFINED, MONTHLY, valor, vencimento e split).']]];
+            $resposta = ['errors' => [['code' => 'invalid_object', 'description' => 'Assinatura inválida para o teste (cliente, UNDEFINED, MONTHLY ou YEARLY, valor, vencimento e split).']]];
         } else {
             $id = $novoId('sub');
             $estado['assinaturas'][$id] = ['object' => 'subscription', 'id' => $id, 'status' => 'ACTIVE', 'deleted' => false] + $dados;

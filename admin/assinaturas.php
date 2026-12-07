@@ -67,7 +67,7 @@ try {
         SELECT e.id_escola, e.nome_escola, e.municipio,
                (SELECT COUNT(*) FROM tb_coordenacao c WHERE c.id_escola = e.id_escola AND c.situacao = 'ativo') AS contas_ativas,
                " . sqlInicioDoTeste('e.id_escola') . " AS inicio_teste,
-               a.plano, a.plano_pendente, COALESCE(a.situacao, 'sem_assinatura') AS situacao,
+               a.plano, a.plano_pendente, a.ciclo, COALESCE(a.situacao, 'sem_assinatura') AS situacao,
                to_char(a.vencimento, 'YYYY-MM-DD') AS vencimento, to_char(a.pago_ate, 'YYYY-MM-DD') AS pago_ate,
                to_char(a.em_atraso_desde, 'YYYY-MM-DD') AS em_atraso_desde, a.link_pagamento,
                a.asaas_cliente_id, a.asaas_assinatura_id, a.pagador_nome, a.pagador_email, a.observacao,

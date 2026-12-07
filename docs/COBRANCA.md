@@ -2,10 +2,16 @@
 
 Cada **escola** tem um plano, e **os dois são pagos**:
 
-| Plano | Mensalidade | O que tem |
-| --- | --- | --- |
-| Básico | R$ 300,00 | Todo o sistema (registros, presença, biometria, relatórios, equipe, importação). Os avisos às famílias ficam prontos em Notificações e saem pela escola: link `wa.me` para o WhatsApp e link `mailto:` para o e-mail. |
-| Pro | R$ 500,00 | Tudo do Básico **e** o envio automático por e-mail e WhatsApp (pelo canal do sistema ou pelo e-mail/WhatsApp da própria escola): aviso a cada registro, aviso por limite, resumo semanal/mensal às famílias, mensagens da coordenação, "Tentar de novo" e o teste do canal da escola. |
+| Plano | Mensal | Anual | O que tem |
+| --- | --- | --- | --- |
+| Básico | R$ 300,00 | R$ 3.000,00 | O sistema completo pelo site e pelo tablet. Os avisos às famílias ficam prontos em Notificações e a equipe envia com um clique: link `wa.me` para o WhatsApp e link `mailto:` para o e-mail. **Até 5 contas ativas** na equipe (gestão + coordenação). |
+| Pro | R$ 450,00 | R$ 4.500,00 | Tudo do Básico **e** o envio automático por e-mail e WhatsApp (cada registro, alertas, resumo semanal/mensal às famílias, mensagens da coordenação), o **software desktop para Windows** e **até 15 contas ativas**. "Assistente com IA (em breve)" aparece só como texto. |
+
+Preços, textos, recursos e limites ficam em `PLANOS` (`helpers/plano.php`);
+`assinatura/situacao.php` devolve em `planos[]`: `preco_mensal`,
+`preco_anual`, `preco_texto`, `preco_anual_texto`, `limite_contas`,
+`textos`, `recursos` (`envio_automatico`, `software_desktop`). Site e
+desktop montam a tela a partir daí.
 
 O Básico nunca manda nada sozinho, nem com o canal próprio da escola
 configurado: a decisão fica na API (`entregarMensagem` em
@@ -81,16 +87,29 @@ liberado se nada for pago; null sem data), `em_teste`, `teste_ate` (o
 
 - A gestão da escola assina na tela do plano (`assinatura/assinar.php`),
   informando quem paga (o CNPJ da APM ou um CPF). A API cria no Asaas um
-  cliente por escola e uma **assinatura mensal** com forma de pagamento livre
-  (a escola escolhe Pix, boleto ou cartão na página do Asaas) e o **split**
-  de `ASAAS_PERCENTUAL_SOCIO` (padrão 50%) para a carteira do sócio. A
-  primeira mensalidade vence em 3 dias.
-- O Asaas avisa cada pagamento em `pagamento/webhook.php`. O Pro passa a
-  valer quando a mensalidade é paga e vale até o mesmo dia do mês seguinte.
+  cliente por escola e uma assinatura **mensal ou anual** (`ciclo`:
+  `mensal` -> `MONTHLY`, `anual` -> `YEARLY`; migração 020) com forma de
+  pagamento livre (a escola escolhe Pix, boleto ou cartão na página do
+  Asaas) e o **split** de `ASAAS_PERCENTUAL_SOCIO` (padrão 50%) para a
+  carteira do sócio. A primeira cobrança vence em 3 dias.
+- O Asaas avisa cada pagamento em `pagamento/webhook.php`. O pagamento
+  confirmado cobre o ciclo: até o mesmo dia do mês seguinte (mensal) ou do
+  ano seguinte (anual).
 - **Atraso:** tudo continua por 7 dias de carência; depois a escola fica
   bloqueada até pagar. Nenhum dado é apagado.
-- **Troca de plano:** para o Pro, vale quando a mensalidade com o valor novo
-  for paga; para o Básico, o Pro continua até o fim do período já pago.
+- **Troca de plano** (mantém o ciclo; o PUT nunca leva `split`): para o Pro,
+  vale quando a cobrança com o valor novo for paga; para o Básico, o Pro
+  continua até o fim do período já pago. Na **anual**, as duas direções
+  ficam pendentes até a renovação (`plano_pendente`). Mudar entre mensal e
+  anual é cancelar e assinar de novo (409 `troca_de_ciclo`).
+- **Limite de contas:** aprovar ou reativar uma conta além do limite do
+  plano efetivo dá 409 `limite_de_contas` (`dados.limite`, `dados.em_uso`).
+  Nenhuma conta é desativada ao voltar para o Básico: só não entram novas.
+  A equipe do sistema (`ADMIN_EMAILS`) não tem limite.
+- **Software desktop:** o desktop manda `X-BioFrequencia-Cliente: desktop`.
+  Fora do Pro, a API responde 403 `recurso_do_plano_pro` em tudo, menos
+  `conta/perfil.php`, `conta/sair.php` e `assinatura/situacao.php` (o
+  desktop mostra o aviso do plano). Contas de `ADMIN_EMAILS` passam.
 - **Cancelamento:** a assinatura sai do Asaas; a escola usa o sistema até o
   fim do período já pago e depois fica bloqueada.
 - **Cortesia:** a equipe do sistema dá o Pro sem cobrança (Administração ›

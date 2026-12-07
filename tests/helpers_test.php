@@ -1511,21 +1511,45 @@ putenv('COBRANCA_ATIVA');
 afirmar('cobrança: desligada sem a variável', cobrancaAtiva() === false);
 afirmar('cobrança: "1", "true", "SIM" e "on" ligam', valorLigado('1') && valorLigado('true') && valorLigado(' SIM ') && valorLigado('on'));
 afirmar('cobrança: "0", vazio e null não ligam', !valorLigado('0') && !valorLigado('') && !valorLigado(null) && !valorLigado(false));
-afirmar('planos: Básico R$ 300 sem envio automático, Pro R$ 500 com', PLANOS['basico']['preco'] === 300.0 && PLANOS['pro']['preco'] === 500.0
-    && PLANOS['basico']['recursos']['envio_automatico'] === false && PLANOS['pro']['recursos']['envio_automatico'] === true);
+afirmar('planos: Básico R$ 300/mês ou R$ 3.000/ano sem envio automático nem desktop; Pro R$ 450/mês ou R$ 4.500/ano com os dois',
+    precoDoPlano('basico', 'mensal') === 300.0 && precoDoPlano('basico', 'anual') === 3000.0
+    && precoDoPlano('pro', 'mensal') === 450.0 && precoDoPlano('pro', 'anual') === 4500.0
+    && PLANOS['basico']['recursos'] === ['envio_automatico' => false, 'software_desktop' => false]
+    && PLANOS['pro']['recursos'] === ['envio_automatico' => true, 'software_desktop' => true]);
+afirmar('planos: limite de contas na equipe, Básico 5 e Pro 15', limiteDeContasDoPlano('basico') === 5 && limiteDeContasDoPlano('pro') === 15);
+afirmar('limite de contas: abaixo do limite libera; no limite (ou acima, depois de voltar ao Básico) recusa com limite e em uso',
+    limiteDeContasAtingido('basico', 4) === null && limiteDeContasAtingido('pro', 14) === null
+    && limiteDeContasAtingido('basico', 5) === ['codigo' => 'limite_de_contas', 'limite' => 5, 'em_uso' => 5, 'plano_efetivo' => 'basico']
+    && limiteDeContasAtingido('basico', 9)['em_uso'] === 9 && limiteDeContasAtingido('pro', 15)['limite'] === 15);
+afirmar('limite de contas: a mensagem do Básico aponta o Pro; a do Pro, desativar uma conta; nenhuma desativa ninguém',
+    str_contains(mensagemDoLimiteDeContas(limiteDeContasAtingido('basico', 5)), 'até 5 contas')
+    && str_contains(mensagemDoLimiteDeContas(limiteDeContasAtingido('basico', 5)), 'Escola › Plano')
+    && !str_contains(mensagemDoLimiteDeContas(limiteDeContasAtingido('pro', 15)), 'mude para o Pro')
+    && str_contains(mensagemDoLimiteDeContas(limiteDeContasAtingido('pro', 15)), 'Nenhuma conta foi desativada'));
+afirmar('anoSeguinte/periodoSeguinte: o ciclo anual cobre um ano (29/02 -> 28/02); o mensal, um mês',
+    anoSeguinte('2027-03-13') === '2028-03-13' && anoSeguinte('2028-02-29') === '2029-02-28'
+    && periodoSeguinte('2027-03-13', 'anual') === '2028-03-13' && periodoSeguinte('2027-03-13', 'mensal') === '2027-04-13');
+afirmar('desktop: o cabeçalho X-BioFrequencia-Cliente: desktop identifica o software', requisicaoDoDesktop(['HTTP_X_BIOFREQUENCIA_CLIENTE' => 'desktop'])
+    && requisicaoDoDesktop(['HTTP_X_BIOFREQUENCIA_CLIENTE' => ' Desktop ']) && !requisicaoDoDesktop([]) && !requisicaoDoDesktop(['HTTP_X_BIOFREQUENCIA_CLIENTE' => 'site']));
 afirmar('precoBr: R$ 300,00 e R$ 1.234,50', precoBr(300.0) === 'R$ 300,00' && precoBr(1234.5) === 'R$ 1.234,50');
 afirmar('mesSeguinte: mesmo dia do mês seguinte, sem pular fevereiro', mesSeguinte('2026-12-15') === '2027-01-15'
     && mesSeguinte('2027-01-31') === '2027-02-28' && mesSeguinte('2028-01-31') === '2028-02-29' && mesSeguinte('2027-03-31') === '2027-04-30');
-afirmar('planoPeloValor: a partir do preço do Pro é Pro', planoPeloValor(500.0) === 'pro' && planoPeloValor(520.0) === 'pro'
-    && planoPeloValor(300.0) === 'basico' && planoPeloValor(499.0) === 'basico');
-afirmar('planos para a tela: os dois, com o preço por extenso', array_column(planosParaTela(), 'preco_texto', 'plano') === ['basico' => 'R$ 300,00/mês', 'pro' => 'R$ 500,00/mês']);
+afirmar('planoPeloValor: a partir do preço do Pro no ciclo é Pro', planoPeloValor(450.0) === 'pro' && planoPeloValor(520.0) === 'pro'
+    && planoPeloValor(300.0) === 'basico' && planoPeloValor(449.0) === 'basico'
+    && planoPeloValor(4500.0, 'anual') === 'pro' && planoPeloValor(3000.0, 'anual') === 'basico' && planoPeloValor(450.0, 'anual') === 'basico');
+$planosTela = array_column(planosParaTela(), null, 'plano');
+afirmar('planos para a tela: os dois, com os preços mensal e anual, os textos, o limite de contas e a IA em breve no Pro',
+    array_column(planosParaTela(), 'preco_texto', 'plano') === ['basico' => 'R$ 300,00/mês', 'pro' => 'R$ 450,00/mês']
+    && $planosTela['pro']['preco_anual'] === 4500.0 && $planosTela['basico']['preco_anual_texto'] === 'R$ 3.000,00/ano'
+    && $planosTela['basico']['limite_contas'] === 5 && $planosTela['pro']['limite_contas'] === 15
+    && in_array('Assistente com IA (em breve)', $planosTela['pro']['textos'], true) && $planosTela['pro']['recursos']['software_desktop'] === true);
 
 $hojePlano = '2027-03-10';
 $direitos = fn(?array $a, bool $cobranca = true) => direitosDaEscola($a, $cobranca, $hojePlano);
 $assinaturaTeste = fn(array $campos) => $campos + ['plano' => 'pro', 'plano_pendente' => null, 'situacao' => 'ativa', 'pago_ate' => null];
 $efetivo = fn(?array $a, bool $cobranca = true) => $direitos($a, $cobranca)['plano_efetivo'];
 afirmar('direitos: cobrança desligada = tudo liberado, como antes (mesmo sem assinatura)', $direitos(null, false) === [
-    'plano_efetivo' => 'pro', 'recursos' => ['envio_automatico' => true], 'em_carencia' => false, 'carencia_ate' => null, 'motivo_envio_manual' => null]);
+    'plano_efetivo' => 'pro', 'recursos' => ['envio_automatico' => true, 'software_desktop' => true], 'em_carencia' => false, 'carencia_ate' => null, 'motivo_envio_manual' => null]);
 afirmar('direitos: cobrança desligada ignora atraso e cancelamento', $efetivo($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2026-01-01']), false) === 'pro'
     && $efetivo($assinaturaTeste(['situacao' => 'cancelada']), false) === 'pro');
 afirmar('direitos: cobrança ligada e sem assinatura = Básico, "plano Básico: envio manual"', $direitos(null)['plano_efetivo'] === 'basico'
@@ -1729,11 +1753,16 @@ afirmar('link manual: WhatsApp gravado como link fica igual; texto com telefone 
 // Asaas: o corpo dos pedidos.
 $corpoAssinatura = corpoDaAssinaturaAsaas('cus_1', 'pro', '2027-03-13', 7, 'carteira-do-socio', 50.0, 'https://site.test/');
 afirmar('Asaas: assinatura mensal, forma de pagamento escolhida pela escola, valor do plano', $corpoAssinatura['billingType'] === 'UNDEFINED'
-    && $corpoAssinatura['cycle'] === 'MONTHLY' && $corpoAssinatura['value'] === 500.0 && $corpoAssinatura['nextDueDate'] === '2027-03-13'
+    && $corpoAssinatura['cycle'] === 'MONTHLY' && $corpoAssinatura['value'] === 450.0 && $corpoAssinatura['nextDueDate'] === '2027-03-13'
     && $corpoAssinatura['externalReference'] === 'escola:7' && $corpoAssinatura['customer'] === 'cus_1');
 afirmar('Asaas: toda assinatura leva o split do sócio (50%)', count($corpoAssinatura['split']) === 1
     && $corpoAssinatura['split'][0]['walletId'] === 'carteira-do-socio' && $corpoAssinatura['split'][0]['percentualValue'] === 50.0
     && $corpoAssinatura['callback']['successUrl'] === 'https://site.test/escola?aba=plano');
+$corpoAnual = corpoDaAssinaturaAsaas('cus_1', 'basico', '2027-03-13', 7, 'carteira-do-socio', 50.0, 'https://site.test/', 'anual');
+afirmar('Asaas: assinatura anual: YEARLY, o preço anual e o mesmo split do sócio', $corpoAnual['cycle'] === 'YEARLY' && $corpoAnual['value'] === 3000.0
+    && $corpoAnual['split'] === $corpoAssinatura['split'] && str_contains($corpoAnual['description'], 'anuidade'));
+afirmar('Asaas: troca de plano na anual manda o preço anual, sem split', corpoDaTrocaDePlanoAsaas('pro', 'anual')['value'] === 4500.0
+    && !array_key_exists('split', corpoDaTrocaDePlanoAsaas('pro', 'anual')));
 $corpoTroca = corpoDaTrocaDePlanoAsaas('basico');
 afirmar('Asaas: troca de plano sem o campo split (split vazio desligaria o repasse) e atualizando as cobranças em aberto',
     !array_key_exists('split', $corpoTroca) && $corpoTroca['value'] === 300.0 && $corpoTroca['updatePendingPayments'] === true);
@@ -1751,7 +1780,10 @@ afirmar('Asaas: a cobrança em aberto mais antiga', (cobrancaMaisAntiga([['id' =
     && cobrancaMaisAntiga([]) === null);
 afirmar('CNPJ: dígitos verificadores', cnpjValido('11.222.333/0001-81') && !cnpjValido('11.222.333/0001-82') && !cnpjValido('00000000000000') && !cnpjValido('123'));
 [$pedidoOk] = lerPedidoDeAssinatura(['plano' => 'pro', 'cpf_cnpj' => '11.222.333/0001-81', 'nome' => '  APM da  E.E. Teste ', 'email' => 'APM@Escola.test']);
-afirmar('pedido de assinatura: CNPJ só com dígitos, nome e e-mail arrumados', $pedidoOk === ['plano' => 'pro', 'cpf_cnpj' => '11222333000181', 'nome' => 'APM da E.E. Teste', 'email' => 'apm@escola.test']);
+afirmar('pedido de assinatura: CNPJ só com dígitos, nome e e-mail arrumados', $pedidoOk === ['plano' => 'pro', 'ciclo' => 'mensal', 'cpf_cnpj' => '11222333000181', 'nome' => 'APM da E.E. Teste', 'email' => 'apm@escola.test']);
+afirmar('pedido de assinatura: ciclo anual aceito; outro ciclo recusado no campo "ciclo"',
+    lerPedidoDeAssinatura(['ciclo' => 'anual'] + ['plano' => 'pro', 'cpf_cnpj' => '11222333000181', 'nome' => 'APM', 'email' => 'a@x.test'])[0]['ciclo'] === 'anual'
+    && lerPedidoDeAssinatura(['plano' => 'pro', 'ciclo' => 'semanal'])[2] === 'ciclo');
 afirmar('pedido de assinatura: CPF válido também serve', lerPedidoDeAssinatura(['plano' => 'basico', 'cpf_cnpj' => '529.982.247-25', 'nome' => 'Fulana', 'email' => 'f@x.test'])[0] !== null);
 afirmar('pedido de assinatura: plano, documento, nome e e-mail conferidos (com o campo do erro)',
     lerPedidoDeAssinatura(['plano' => 'ouro'])[2] === 'plano'
@@ -1810,6 +1842,14 @@ afirmar('evento: troca para o Pro só com o pagamento do valor do Pro',
     assinaturaDepoisDoEvento($querPro, 'pago', ['id' => 'p', 'dueDate' => '2027-03-13', 'value' => 300.0])['plano'] === 'basico'
     && assinaturaDepoisDoEvento($querPro, 'pago', ['id' => 'p', 'dueDate' => '2027-03-13', 'value' => 500.0])['plano'] === 'pro'
     && assinaturaDepoisDoEvento($querPro, 'pago', ['id' => 'p', 'dueDate' => '2027-03-13', 'value' => 500.0])['plano_pendente'] === null);
+$anualPaga = assinaturaDepoisDoEvento(['ciclo' => 'anual'] + $inicio, 'pago', ['id' => 'p', 'dueDate' => '2027-03-13', 'value' => 4500.0]);
+afirmar('evento anual: o pagamento confirmado cobre um ano', $anualPaga['situacao'] === 'ativa' && $anualPaga['pago_ate'] === '2028-03-13');
+$anualQuerPro = ['ciclo' => 'anual', 'plano' => 'basico', 'plano_pendente' => 'pro', 'situacao' => 'ativa', 'pago_ate' => '2028-03-13'] + $inicio;
+afirmar('evento anual: a troca pendente só vale com a anuidade do plano novo (a renovação)',
+    assinaturaDepoisDoEvento($anualQuerPro, 'pago', ['id' => 'p', 'dueDate' => '2027-04-13', 'value' => 3000.0])['plano'] === 'basico'
+    && assinaturaDepoisDoEvento($anualQuerPro, 'pago', ['id' => 'p', 'dueDate' => '2028-03-13', 'value' => 4500.0])['plano'] === 'pro'
+    && assinaturaDepoisDoEvento($anualQuerPro, 'pago', ['id' => 'p', 'dueDate' => '2028-03-13', 'value' => 4500.0])['pago_ate'] === '2029-03-13'
+    && assinaturaDepoisDoEvento(['plano' => 'pro', 'plano_pendente' => 'basico'] + $anualQuerPro, 'pago', ['id' => 'p', 'dueDate' => '2028-03-13', 'value' => 3000.0])['plano'] === 'basico');
 [$assuntoAlerta, $textoAlerta] = alertaDoEventoAsaas(['id' => 'evt_9', 'event' => 'SUBSCRIPTION_SPLIT_DISABLED',
     'subscription' => ['id' => 'sub_1', 'split' => [['disabledReason' => 'Carteira inválida']]]], 'alerta_split', 'E.E. Teste');
 afirmar('alerta do split: diz o evento, a escola e o motivo', str_contains($assuntoAlerta, 'SUBSCRIPTION_SPLIT_DISABLED') && str_contains($assuntoAlerta, 'E.E. Teste')

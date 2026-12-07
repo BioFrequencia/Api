@@ -91,22 +91,24 @@ function splitDoSocio(string $carteira, float $percentual): array {
     ]];
 }
 
-function descricaoDaMensalidade(string $plano): string {
-    return 'BioFrequência ' . PLANOS[$plano]['nome'] . ' - mensalidade';
+function descricaoDaMensalidade(string $plano, string $ciclo = 'mensal'): string {
+    return 'BioFrequência ' . PLANOS[$plano]['nome'] . ' - ' . CICLOS[$ciclo]['cobranca'];
 }
 
 /**
  * O corpo do POST /subscriptions. billingType UNDEFINED: a escola escolhe
- * Pix, boleto ou cartão na página da cobrança. Função pura.
+ * Pix, boleto ou cartão na página da cobrança. cycle: MONTHLY (mensal) ou
+ * YEARLY (anual), com o preço do plano no ciclo. Função pura.
  */
-function corpoDaAssinaturaAsaas(string $idCliente, string $plano, string $primeiroVencimento, int $idEscola, string $carteira, float $percentual, string $urlSite): array {
+function corpoDaAssinaturaAsaas(string $idCliente, string $plano, string $primeiroVencimento, int $idEscola, string $carteira, float $percentual,
+                                string $urlSite, string $ciclo = 'mensal'): array {
     return [
         'customer' => $idCliente,
         'billingType' => 'UNDEFINED',
-        'value' => PLANOS[$plano]['preco'],
+        'value' => precoDoPlano($plano, $ciclo),
         'nextDueDate' => $primeiroVencimento,
-        'cycle' => 'MONTHLY',
-        'description' => descricaoDaMensalidade($plano),
+        'cycle' => CICLOS[$ciclo]['asaas'],
+        'description' => descricaoDaMensalidade($plano, $ciclo),
         'externalReference' => referenciaDaEscola($idEscola),
         'split' => splitDoSocio($carteira, $percentual),
         'callback' => ['successUrl' => rtrim($urlSite, '/') . '/escola?aba=plano', 'autoRedirect' => true],
@@ -114,14 +116,14 @@ function corpoDaAssinaturaAsaas(string $idCliente, string $plano, string $primei
 }
 
 /**
- * O corpo do PUT /subscriptions/{id} na troca de plano: o valor novo vale
- * também para as cobranças já geradas e ainda não pagas. SEM o campo split
+ * O corpo do PUT /subscriptions/{id} na troca de plano, no mesmo ciclo: o
+ * valor novo vale também para as cobranças já geradas e ainda não pagas. SEM o campo split
  * (mandar split vazio desligaria a divisão). Função pura.
  */
-function corpoDaTrocaDePlanoAsaas(string $plano): array {
+function corpoDaTrocaDePlanoAsaas(string $plano, string $ciclo = 'mensal'): array {
     return [
-        'value' => PLANOS[$plano]['preco'],
-        'description' => descricaoDaMensalidade($plano),
+        'value' => precoDoPlano($plano, $ciclo),
+        'description' => descricaoDaMensalidade($plano, $ciclo),
         'updatePendingPayments' => true,
     ];
 }

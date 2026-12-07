@@ -99,14 +99,14 @@ function assinaturaDepoisDoEvento(array $a, string $acao, array $cobranca): arra
 
         case 'pago':
             if ($vencimento !== null) {
-                $cobre = mesSeguinte($vencimento);
+                $cobre = periodoSeguinte($vencimento, $a['ciclo'] ?? 'mensal');
                 $a['pago_ate'] = ($a['pago_ate'] ?? null) !== null && $a['pago_ate'] > $cobre ? $a['pago_ate'] : $cobre;
             }
             if (!$cortesia) {
                 $a['situacao'] = 'ativa';
             }
             $a['em_atraso_desde'] = null;
-            if (($a['plano_pendente'] ?? null) !== null && isset($cobranca['value']) && planoPeloValor($cobranca['value']) === $a['plano_pendente']) {
+            if (($a['plano_pendente'] ?? null) !== null && isset($cobranca['value']) && planoPeloValor($cobranca['value'], $a['ciclo'] ?? 'mensal') === $a['plano_pendente']) {
                 $a['plano'] = $a['plano_pendente'];
                 $a['plano_pendente'] = null;
             }
@@ -312,12 +312,17 @@ function cnpjValido(?string $cnpj): bool {
 
 /**
  * Os dados de quem paga, vindos da tela (função pura):
- * { plano, cpf_cnpj, nome, email } -> [dados prontos, erro, campo].
+ * { plano, ciclo?, cpf_cnpj, nome, email } -> [dados prontos, erro, campo].
+ * ciclo: "mensal" (padrão) ou "anual".
  */
 function lerPedidoDeAssinatura(array $dados): array {
     $plano = $dados['plano'] ?? null;
     if (!is_string($plano) || !isset(PLANOS[$plano])) {
         return [null, 'Escolha o plano: Básico ou Pro.', 'plano'];
+    }
+    $ciclo = $dados['ciclo'] ?? 'mensal';
+    if (!is_string($ciclo) || !isset(CICLOS[$ciclo])) {
+        return [null, 'Escolha a forma de cobrança: mensal ou anual.', 'ciclo'];
     }
     $documento = preg_replace('/\D/', '', is_string($dados['cpf_cnpj'] ?? null) ? $dados['cpf_cnpj'] : '') ?? '';
     if (!(strlen($documento) === 14 ? cnpjValido($documento) : (strlen($documento) === 11 && cpfValido($documento)))) {
@@ -331,7 +336,7 @@ function lerPedidoDeAssinatura(array $dados): array {
     if (!emailValido($email) || mb_strlen($email) > 150) {
         return [null, 'Informe um e-mail válido para receber as cobranças.', 'email'];
     }
-    return [['plano' => $plano, 'cpf_cnpj' => $documento, 'nome' => $nome, 'email' => $email], null, null];
+    return [['plano' => $plano, 'ciclo' => $ciclo, 'cpf_cnpj' => $documento, 'nome' => $nome, 'email' => $email], null, null];
 }
 
 /**
