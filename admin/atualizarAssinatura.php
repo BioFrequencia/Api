@@ -77,6 +77,7 @@ try {
         $plano, $plano,
     ]);
     $assinatura = linhaDaAssinatura($conexao, $idEscola);
+    $teste = testeDaEscola($conexao, $idEscola);
 } catch (PDOException $erro) {
     enviarErro("Erro no servidor ao atualizar o plano da escola.", 500, $erro);
 }
@@ -85,7 +86,7 @@ $aviso = null;
 if (($assinatura['asaas_assinatura_id'] ?? null) !== null && in_array($situacao, ['cortesia', 'cancelada', 'sem_assinatura'], true)) {
     $aviso = 'A escola tem uma assinatura no Asaas (' . $assinatura['asaas_assinatura_id'] . '). Se ela não deve mais ser cobrada, cancele também no painel do Asaas.';
 }
-enviarSucesso("Plano da escola atualizado.", resumoDaAssinatura($assinatura, cobrancaAtiva(), hojeNaEscola(), true) + [
+enviarSucesso("Plano da escola atualizado.", resumoDaAssinatura($assinatura, cobrancaAtiva(), hojeNaEscola(), true, $teste, true) + [
     'id_escola' => $idEscola,
     'observacao' => $assinatura['observacao'],
     'aviso' => $aviso,

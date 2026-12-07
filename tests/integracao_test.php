@@ -3270,6 +3270,94 @@ $r = post('conta/perfil.php', [], $tPlano1);
 verificar('perfil com a cobrança desligada: plano liberado', ($r['json']['dados']['plano']['cobranca_ativa'] ?? null) === false
     && ($r['json']['dados']['plano']['envio_automatico'] ?? null) === true, $r['texto']);
 
+secao('Planos e cobrança: período de teste e bloqueio da escola sem plano');
+// A API com a cobrança tem DIAS_DE_TESTE=14: o teste conta da primeira conta aprovada da escola.
+sql("UPDATE tb_coordenacao SET criado_em = ?, aprovado_em = NULL WHERE id_escola = 1", [localParaUtcTeste($diaLocal(-3) . ' 12:00')]);
+$r = $noCobranca('conta/perfil.php', [], $tPlano1);
+$planoPerfil = $r['json']['dados']['plano'] ?? [];
+verificar('teste: escola sem plano com a primeira conta há 3 dias: liberada, faltam 11 dias, no Básico', $r['status'] === 200
+    && ($planoPerfil['acesso'] ?? '') === 'liberado' && ($planoPerfil['motivo_acesso'] ?? '') === 'periodo_de_teste'
+    && ($planoPerfil['em_teste'] ?? null) === true && ($planoPerfil['dias_restantes_teste'] ?? 0) === 11
+    && ($planoPerfil['teste_ate'] ?? '') === $diaLocal(10) && ($planoPerfil['acesso_ate'] ?? '') === $diaLocal(10)
+    && ($planoPerfil['plano_efetivo'] ?? '') === 'basico' && ($planoPerfil['envio_automatico'] ?? null) === false
+    && ($planoPerfil['pode_gerenciar'] ?? null) === true && str_contains((string) ($planoPerfil['mensagem_acesso'] ?? ''), 'faltam 11 dias'), $r['texto']);
+verificar('teste: a escola usa o sistema normalmente', $noCobranca('user/dashboard.php', [], $tPlano1)['status'] === 200);
+$whatsAntes = count(enviosWhatsapp('5511999990001'));
+$r = $noCobranca('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá. No teste.',
+    'destinos' => [['id_responsavel' => $respA, 'canal' => 'whatsapp']], 'chave' => 'teste-' . bin2hex(random_bytes(8))], $tPlano1);
+verificar('teste: funciona como o Básico (WhatsApp vira link wa.me, nada vai ao provedor)', $r['status'] === 200
+    && ($r['json']['dados']['resultados'][0]['status'] ?? '') === 'pendente'
+    && str_starts_with((string) ($r['json']['dados']['resultados'][0]['link'] ?? ''), 'https://wa.me/') && count(enviosWhatsapp('5511999990001')) === $whatsAntes, $r['texto']);
+
+// Todas as escolas passam do teste: a partir daqui, só usa quem tem plano.
+sql("UPDATE tb_coordenacao SET criado_em = ?, aprovado_em = NULL", [localParaUtcTeste($diaLocal(-20) . ' 12:00')]);
+$r = $noCobranca('conta/perfil.php', [], $tPlano1);
+$planoPerfil = $r['json']['dados']['plano'] ?? [];
+verificar('teste acabou: o login continua, o perfil diz "bloqueado" (teste_encerrado) e o caminho do pagamento', $r['status'] === 200
+    && ($planoPerfil['acesso'] ?? '') === 'bloqueado' && ($planoPerfil['motivo_acesso'] ?? '') === 'teste_encerrado'
+    && ($planoPerfil['em_teste'] ?? null) === false && array_key_exists('dias_restantes_teste', $planoPerfil) && $planoPerfil['dias_restantes_teste'] === null
+    && ($planoPerfil['teste_ate'] ?? '') === $diaLocal(-7)
+    && str_contains((string) ($planoPerfil['mensagem_acesso'] ?? ''), 'Escola › Plano'), $r['texto']);
+$r = $noCobranca('user/dashboard.php', [], $tPlano1);
+verificar('bloqueada: o painel responde 403 assinatura_necessaria, com o caminho para a gestão pagar', $r['status'] === 403
+    && ($r['json']['sucesso'] ?? null) === false && ($r['json']['dados']['codigo'] ?? '') === 'assinatura_necessaria'
+    && ($r['json']['dados']['motivo_acesso'] ?? '') === 'teste_encerrado' && ($r['json']['dados']['pode_gerenciar'] ?? null) === true
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'Escola › Plano'), $r['texto']);
+$r = $noCobranca('user/dashboard.php', [], $tPlanoComum1);
+verificar('bloqueada: a coordenação (sem ser gestão) recebe "peça à gestão"', $r['status'] === 403
+    && ($r['json']['dados']['codigo'] ?? '') === 'assinatura_necessaria' && ($r['json']['dados']['pode_gerenciar'] ?? null) === false
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'Peça à gestão da escola'), $r['texto']);
+$atrasosDaCarla = fn() => (int) valor("SELECT count(*) FROM tb_atraso WHERE id_aluno = ?", [$carla]);
+$atrasosAntes = $atrasosDaCarla();
+$r = naApiComCobranca(fn() => $atraso($carla, null, $tPlano1));
+verificar('bloqueada: registrar entrada atrasada também é 403, e nada é gravado nem apagado', $r['status'] === 403
+    && ($r['json']['dados']['codigo'] ?? '') === 'assinatura_necessaria' && $atrasosDaCarla() === $atrasosAntes && $atrasosAntes > 0, $r['texto']);
+$whatsAntes = count(enviosWhatsapp('5511999990001'));
+$r = $noCobranca('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá.',
+    'destinos' => [['id_responsavel' => $respA, 'canal' => 'whatsapp']], 'chave' => 'bloqueada-' . bin2hex(random_bytes(8))], $tPlano1);
+verificar('bloqueada: enviar mensagem é 403 e nada sai', $r['status'] === 403 && ($r['json']['dados']['codigo'] ?? '') === 'assinatura_necessaria'
+    && count(enviosWhatsapp('5511999990001')) === $whatsAntes, $r['texto']);
+foreach (['biometria/identificarFacial.php', 'presenca/registrar.php', 'biometria/alunos.php', 'escola/canais.php', 'notificacao/listarNotificacoes.php',
+          'registro/listar.php', 'responsavel/listarDaEscola.php', 'escola/configuracao.php', 'digital/listarCheckinsPendentes.php'] as $caminho) {
+    $r = $noCobranca($caminho, [], $tPlano1);
+    verificar("bloqueada: $caminho (site e tablet) responde 403 assinatura_necessaria", $r['status'] === 403
+        && ($r['json']['dados']['codigo'] ?? '') === 'assinatura_necessaria', $r['texto']);
+}
+foreach (['assinatura/situacao.php', 'conta/sessoes.php', 'conta/preferencias.php', 'suporte/listarChamados.php'] as $caminho) {
+    $r = $noCobranca($caminho, [], $tPlano1);
+    verificar("bloqueada: $caminho continua aberto (200)", $r['status'] === 200, $r['texto']);
+}
+$r = $noCobranca('assinatura/situacao.php', [], $tPlanoComum1);
+verificar('bloqueada: a situação do plano diz o motivo, também para a coordenação', ($r['json']['dados']['acesso'] ?? '') === 'bloqueado'
+    && ($r['json']['dados']['motivo_acesso'] ?? '') === 'teste_encerrado' && str_contains((string) ($r['json']['dados']['mensagem_acesso'] ?? ''), 'Peça à gestão'), $r['texto']);
+$r = $noCobranca('suporte/abrirChamado.php', ['categoria' => 'duvida', 'assunto' => 'Plano da escola', 'mensagem' => 'Como pago a mensalidade da escola?'], $tPlanoComum1);
+verificar('bloqueada: dá para pedir ajuda ao suporte', $r['status'] === 201 || $r['status'] === 200, $r['texto']);
+$r = $noCobranca('user/dashboard.php', [], $tPlanoAdmin);
+verificar('equipe do sistema (ADMIN_EMAILS) nunca é bloqueada, mesmo com a escola dela sem plano', $r['status'] === 200
+    && ($noCobranca('conta/perfil.php', [], $tPlanoAdmin)['json']['dados']['plano']['acesso'] ?? '') === 'bloqueado', $r['texto']);
+$buscaEscola1 = ['busca' => (string) valor("SELECT nome_escola FROM tb_escola WHERE id_escola = 1")];
+$r = $noCobranca('admin/assinaturas.php', $buscaEscola1, $tPlanoAdmin);
+$linhasAdmin = array_column($r['json']['dados']['escolas'] ?? [], null, 'id_escola');
+verificar('lista da equipe: a escola 1 bloqueada, com o motivo e o fim do teste', ($linhasAdmin[1]['acesso'] ?? '') === 'bloqueado'
+    && ($linhasAdmin[1]['motivo_acesso'] ?? '') === 'teste_encerrado' && ($linhasAdmin[1]['teste_ate'] ?? '') === $diaLocal(-7)
+    && ($r['json']['dados']['bloqueadas_com_cobranca'] ?? 0) >= 2, $r['texto']);
+$r = post('admin/assinaturas.php', $buscaEscola1, $tPlanoAdmin);
+verificar('lista da equipe com a cobrança ainda desligada: já mostra quem ficaria bloqueado ao ligar', ($r['json']['dados']['cobranca_ativa'] ?? null) === false
+    && (array_column($r['json']['dados']['escolas'] ?? [], null, 'id_escola')[1]['acesso'] ?? '') === 'bloqueado'
+    && ($r['json']['dados']['bloqueadas_com_cobranca'] ?? 0) >= 2, $r['texto']);
+$uuidBloqueio = 'aparelho-bloqueio-' . bin2hex(random_bytes(4));
+$segredoBloqueio = bin2hex(random_bytes(32));
+sql("INSERT INTO tb_dispositivo_aluno (id_aluno, device_uuid, device_secret) VALUES (?, ?, ?)", [$carla, $uuidBloqueio, $segredoBloqueio]);
+$checkinsDaCarla = fn() => (int) valor("SELECT count(*) FROM tb_checkin_biometrico WHERE id_aluno = ?", [$carla]);
+$checkinsAntes = $checkinsDaCarla();
+$r = $noCobranca('digital/checkinBiometrico.php', assinado($uuidBloqueio, $segredoBloqueio, 'atraso'));
+verificar('bloqueada: o celular do aluno (check-in assinado) também para, com a mensagem para avisar a coordenação', $r['status'] === 403
+    && ($r['json']['dados']['codigo'] ?? '') === 'assinatura_necessaria' && str_contains((string) ($r['json']['mensagem'] ?? ''), 'coordenação')
+    && $checkinsDaCarla() === $checkinsAntes, $r['texto']);
+sql("UPDATE tb_dispositivo_aluno SET ativo = FALSE WHERE device_uuid = ?", [$uuidBloqueio]);
+verificar('cobrança desligada: a mesma escola usa tudo, como antes', post('user/dashboard.php', [], $tPlano1)['status'] === 200
+    && (post('conta/perfil.php', [], $tPlano1)['json']['dados']['plano']['acesso'] ?? '') === 'liberado');
+
 secao('Planos e cobrança: assinatura (Asaas falso)');
 $r = $noCobranca('assinatura/situacao.php', [], $tPlanoComum1);
 verificar('cobrança ligada e escola sem assinatura: Básico, "Plano Básico: envio manual", sem gerenciar (coordenação)', $r['status'] === 200
@@ -3381,49 +3469,20 @@ $r = $noCobranca('assinatura/situacao.php', [], $tPlano1);
 verificar('vencida há 10 dias: passou da carência, volta ao envio manual (pagamento_em_atraso)', ($r['json']['dados']['plano_efetivo'] ?? '') === 'basico'
     && ($r['json']['dados']['motivo_envio_manual']['codigo'] ?? '') === 'pagamento_em_atraso'
     && ($r['json']['dados']['link_pagamento'] ?? '') === ($cobranca3['invoiceUrl'] ?? '-'), $r['texto']);
-$r = $noCobranca('escola/canais.php', [], $tPlano1);
-verificar('a tela de canais diz por que o envio é manual', ($r['json']['dados']['envio_automatico'] ?? null) === false
-    && ($r['json']['dados']['motivo_envio_manual']['codigo'] ?? '') === 'pagamento_em_atraso' && ($r['json']['dados']['plano_efetivo'] ?? '') === 'basico'
-    && ($r['json']['dados']['canais']['whatsapp']['id_numero'] ?? '') === '100000000000001', $r['texto']);
+$r = $noCobranca('conta/perfil.php', [], $tPlano1);
+verificar('passou da carência: o acesso fica bloqueado (pagamento_em_atraso), com o link para pagar', ($r['json']['dados']['plano']['acesso'] ?? '') === 'bloqueado'
+    && ($r['json']['dados']['plano']['motivo_acesso'] ?? '') === 'pagamento_em_atraso'
+    && ($r['json']['dados']['plano']['link_pagamento'] ?? '') === ($cobranca3['invoiceUrl'] ?? '-')
+    && str_contains((string) ($r['json']['dados']['plano']['mensagem_acesso'] ?? ''), 'a mensalidade não foi paga'), $r['texto']);
 [$whatsAntes, $emailsAntes] = [count(enviosWhatsapp('5511999990001')), count(emailsPara('resp.e@exemplo.test'))];
 $r = $noCobranca('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá, {responsavel}. Reunião amanhã.',
     'destinos' => [['id_responsavel' => $respA, 'canal' => 'whatsapp'], ['id_responsavel' => $respE, 'canal' => 'email']],
     'chave' => 'atraso-' . bin2hex(random_bytes(8))], $tPlano1);
-$porCanal = array_column($r['json']['dados']['resultados'] ?? [], null, 'canal');
-verificar('fora da carência: WhatsApp vira link wa.me e e-mail vira mailto:, nada vai ao provedor (nem pelo canal da escola)', $r['status'] === 200
-    && ($porCanal['whatsapp']['status'] ?? '') === 'pendente' && str_starts_with((string) ($porCanal['whatsapp']['link'] ?? ''), 'https://wa.me/5511999990001?text=')
-    && ($porCanal['email']['status'] ?? '') === 'pendente' && str_starts_with((string) ($porCanal['email']['link'] ?? ''), 'mailto:resp.e@exemplo.test?subject=')
-    && str_contains((string) ($porCanal['email']['link'] ?? ''), 'Reuni%C3%A3o%20amanh%C3%A3')
+verificar('passou da carência: mandar mensagem é 403 assinatura_necessaria e nada sai', $r['status'] === 403
+    && ($r['json']['dados']['codigo'] ?? '') === 'assinatura_necessaria' && ($r['json']['dados']['motivo_acesso'] ?? '') === 'pagamento_em_atraso'
     && count(enviosWhatsapp('5511999990001')) === $whatsAntes && count(emailsPara('resp.e@exemplo.test')) === $emailsAntes, $r['texto']);
-$idEmailPendente = (int) ($porCanal['email']['id_notificacao'] ?? 0);
-verificar('a lista de notificações traz o mailto: do e-mail pendente (nas duas APIs)',
-    str_starts_with((string) ($daLista($idEmailPendente, $tPlano1)['link'] ?? ''), 'mailto:resp.e@exemplo.test')
-    && naApiComCobranca(fn() => str_starts_with((string) ($daLista($idEmailPendente, $tPlano1)['link'] ?? ''), 'mailto:resp.e@exemplo.test')));
-$r = $noCobranca('notificacao/previa.php', ['id_aluno' => $carla, 'mensagem' => 'Oi.',
-    'destinos' => [['id_responsavel' => $respA, 'canal' => 'whatsapp'], ['id_responsavel' => $respE, 'canal' => 'email']]], $tPlano1);
-verificar('a prévia avisa: WhatsApp por link, e-mail na fila', array_column($r['json']['dados']['envios'] ?? [], 'como') === ['link', 'fila'], $r['texto']);
-$r = $noCobranca('notificacao/contatos.php', ['id_aluno' => $carla], $tPlano1);
-verificar('contatos: sem provedor automático e o motivo', ($r['json']['dados']['provedores'] ?? []) === ['whatsapp' => false, 'email' => false]
-    && ($r['json']['dados']['envio_automatico'] ?? null) === false && ($r['json']['dados']['motivo_envio_manual']['codigo'] ?? '') === 'pagamento_em_atraso', $r['texto']);
-
-// Aviso a cada registro, com a escola fora do plano: fica pendente, com o link.
-post('escola/salvarConfiguracao.php', ['aviso_entrada_atrasada' => true], $tPlano1);
-$bia = (int) ($novoAluno($tPlano1, $sala1, 'Bia Plano')['json']['dados']['id_aluno'] ?? 0);
-$respBia = (int) ($addResp($tPlano1, $bia, gerarCpf(77), '(11) 96666-0101', 'Feminino')['json']['dados']['id_responsavel'] ?? 0);
-$whatsBia = count(enviosWhatsapp('5511966660101'));
-$r = naApiComCobranca(fn() => $atraso($bia, "$d1 07:50", $tPlano1));
-verificar('entrada atrasada com a escola fora do plano: o aviso fica na fila, nada sai', $r['status'] === 200
-    && ($r['json']['dados']['avisos']['registro']['enviados'] ?? null) === 0 && ($r['json']['dados']['avisos']['registro']['na_fila'] ?? null) === 1
-    && count(enviosWhatsapp('5511966660101')) === $whatsBia, $r['texto']);
-$idAvisoBia = (int) valor("SELECT id_notificacao FROM tb_notificacao WHERE id_aluno = ? AND tipo_aviso = 'registro_atraso'", [$bia]);
-verificar('o aviso pendente da Bia tem o link wa.me pronto', $respBia > 0
-    && str_starts_with((string) ($daLista($idAvisoBia, $tPlano1)['link'] ?? ''), 'https://wa.me/5511966660101?text='));
-$r = post('notificacao/enviar.php', ['id_aluno' => $gabi, 'mensagem' => 'Teste de falha', 'destinos' => [['id_responsavel' => $respG, 'canal' => 'whatsapp']],
-    'chave' => 'falha-plano-' . bin2hex(random_bytes(8))], $tPlano1);
-$idErroPlano = (int) ($r['json']['dados']['resultados'][0]['id_notificacao'] ?? 0);
-$r = $noCobranca('notificacao/reenviar.php', ['id_notificacao' => $idErroPlano], $tPlano1);
-verificar('"tentar de novo" fora do plano: volta para pendente com o link wa.me', $r['status'] === 200
-    && ($r['json']['dados']['status'] ?? '') === 'pendente' && str_starts_with((string) ($r['json']['dados']['link'] ?? ''), 'https://wa.me/5511988880000'), $r['texto']);
+verificar('passou da carência: canais e registros também 403', $noCobranca('escola/canais.php', [], $tPlano1)['status'] === 403
+    && naApiComCobranca(fn() => $atraso($carla, null, $tPlano1))['status'] === 403);
 
 // A API com a cobrança desligada ignora o atraso: tudo como antes.
 $whatsAntes = count(enviosWhatsapp('5511999990001'));
@@ -3504,6 +3563,45 @@ verificar('Básico, mesmo com WhatsApp e e-mail próprios: link wa.me e mailto:,
     ($porCanal['whatsapp']['status'] ?? '') === 'pendente' && str_starts_with((string) ($porCanal['whatsapp']['link'] ?? ''), 'https://wa.me/5511977770091?text=')
     && ($porCanal['email']['status'] ?? '') === 'pendente' && str_starts_with((string) ($porCanal['email']['link'] ?? ''), 'mailto:resp.zeca@exemplo.test?subject=')
     && count(enviosWhatsapp('5511977770091')) === $whatsZeca && count(emailsPara('resp.zeca@exemplo.test')) === $emailsZeca, $r['texto']);
+$idEmailPendente = (int) ($porCanal['email']['id_notificacao'] ?? 0);
+verificar('a lista de notificações traz o mailto: do e-mail pendente (nas duas APIs)',
+    str_starts_with((string) ($daLista($idEmailPendente, $tPlano2)['link'] ?? ''), 'mailto:resp.zeca@exemplo.test')
+    && naApiComCobranca(fn() => str_starts_with((string) ($daLista($idEmailPendente, $tPlano2)['link'] ?? ''), 'mailto:resp.zeca@exemplo.test')));
+$r = $noCobranca('notificacao/previa.php', ['id_aluno' => $zeca, 'mensagem' => 'Oi.',
+    'destinos' => [['id_responsavel' => $respZeca, 'canal' => 'whatsapp'], ['id_responsavel' => $respZeca, 'canal' => 'email']]], $tPlano2);
+verificar('Básico: a prévia avisa WhatsApp por link e e-mail na fila', array_column($r['json']['dados']['envios'] ?? [], 'como') === ['link', 'fila'], $r['texto']);
+$r = $noCobranca('notificacao/contatos.php', ['id_aluno' => $zeca], $tPlano2);
+verificar('Básico: contatos sem provedor automático, com o motivo', ($r['json']['dados']['provedores'] ?? []) === ['whatsapp' => false, 'email' => false]
+    && ($r['json']['dados']['envio_automatico'] ?? null) === false && ($r['json']['dados']['motivo_envio_manual']['codigo'] ?? '') === 'plano_basico', $r['texto']);
+$ultimoTesteCanal = fn() => valor("SELECT COALESCE(ultimo_teste_em::text, '') FROM tb_canal_envio WHERE id_escola = ? AND canal = 'whatsapp'", [$escola2]);
+[$testeCanalAntes, $whatsTeste] = [$ultimoTesteCanal(), count(enviosWhatsapp('5511988887777'))];
+$r = $noCobranca('escola/testarCanal.php', ['canal' => 'whatsapp', 'destino' => '11988887777'], $tPlano2);
+verificar('Básico: testar o WhatsApp da própria escola é do Pro (403 recurso_do_plano_pro), nada sai', $r['status'] === 403
+    && ($r['json']['dados']['codigo'] ?? '') === 'recurso_do_plano_pro' && str_contains((string) ($r['json']['mensagem'] ?? ''), 'Escola › Plano')
+    && $ultimoTesteCanal() === $testeCanalAntes && count(enviosWhatsapp('5511988887777')) === $whatsTeste, $r['texto']);
+
+// Aviso a cada registro no Básico: fica pendente, com o link, mesmo com o canal da escola.
+post('escola/salvarConfiguracao.php', ['aviso_entrada_atrasada' => true, 'resumo_periodico' => 'mensal'], $tPlano2);
+$bia = (int) ($novoAluno($tPlano2, $sala2, 'Bia Plano')['json']['dados']['id_aluno'] ?? 0);
+$respBia = (int) ($addResp($tPlano2, $bia, gerarCpf(77), '(11) 96666-0101', 'Feminino')['json']['dados']['id_responsavel'] ?? 0);
+$whatsBia = count(enviosWhatsapp('5511966660101'));
+$r = naApiComCobranca(fn() => $atraso($bia, "$d1 07:50", $tPlano2));
+verificar('Básico: entrada atrasada com o aviso a cada registro ligado: o aviso fica na fila, nada sai', $r['status'] === 200
+    && ($r['json']['dados']['avisos']['registro']['enviados'] ?? null) === 0 && ($r['json']['dados']['avisos']['registro']['na_fila'] ?? null) === 1
+    && count(enviosWhatsapp('5511966660101')) === $whatsBia, $r['texto']);
+$idAvisoBia = (int) valor("SELECT id_notificacao FROM tb_notificacao WHERE id_aluno = ? AND tipo_aviso = 'registro_atraso'", [$bia]);
+verificar('Básico: o aviso pendente da Bia tem o link wa.me pronto', $respBia > 0
+    && str_starts_with((string) ($daLista($idAvisoBia, $tPlano2)['link'] ?? ''), 'https://wa.me/5511966660101?text='));
+$idErroPlano = (int) valor("INSERT INTO tb_notificacao (id_aluno, id_responsavel, mensagem, status_notificacao, canal, tipo_aviso, erro_envio)
+    VALUES (?, ?, 'Teste de falha', 'Erro', 'whatsapp', 'manual', 'WhatsApp: o provedor recusou.') RETURNING id_notificacao", [$bia, $respBia]);
+$r = $noCobranca('notificacao/reenviar.php', ['id_notificacao' => $idErroPlano], $tPlano2);
+verificar('Básico: "tentar de novo" volta para pendente com o link wa.me, sem passar pelo canal da escola', $r['status'] === 200
+    && ($r['json']['dados']['status'] ?? '') === 'pendente' && str_starts_with((string) ($r['json']['dados']['link'] ?? ''), 'https://wa.me/5511966660101')
+    && count(enviosWhatsapp('5511966660101')) === $whatsBia, $r['texto']);
+$resumosDaBia = fn() => (int) valor("SELECT count(*) FROM tb_notificacao WHERE id_aluno = ? AND tipo_aviso = 'resumo'", [$bia]);
+$r = $noCobranca('notificacao/resumoPeriodico.php', ['data' => $diaDoResumo], null, ["X-Chave-Agendador: $chaveAgendador"]);
+verificar('Básico: o resumo mensal às famílias não sai (a escola fica de fora)', $r['status'] === 200
+    && ($r['json']['dados']['escolas_sem_plano'] ?? 0) >= 1 && $resumosDaBia() === 0 && count(enviosWhatsapp('5511966660101')) === $whatsBia, $r['texto']);
 
 secao('Planos e cobrança: cancelamento, alertas e equipe do sistema');
 verificar('coordenação não cancela: 403', $noCobranca('assinatura/cancelar.php', [], $tPlanoComum1)['status'] === 403);

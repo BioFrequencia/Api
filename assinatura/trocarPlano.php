@@ -62,7 +62,7 @@ try {
         UPDATE tb_assinatura SET plano = ?, plano_pendente = ?, processando_desde = NULL, atualizado_em = NOW(), atualizado_por = ?
         WHERE id_escola = ?
     ")->execute([$planoEmVigor, $planoPendente, (int) $idCoordenacao, $idEscola]);
-    $situacao = planoDaEscola($conexao, $idEscola, true);
+    $situacao = planoDaEscola($conexao, $idEscola, true, true);
 } catch (PDOException $erroBanco) {
     error_log("[BioFrequenciaApi] Troca para $plano feita no Asaas e não gravada (escola $idEscola).");
     falharComAssinaturaTravada($conexao, $idEscola, 'Erro no servidor ao gravar a troca de plano. Tente de novo.', 500, [], $erroBanco);

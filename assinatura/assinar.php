@@ -74,7 +74,7 @@ try {
         $pedido['plano'], $idCliente, $idAssinatura, $aberta['id'] ?? null, $aberta['invoiceUrl'] ?? null,
         $aberta['dueDate'] ?? $primeiroVencimento, $pedido['cpf_cnpj'], $pedido['nome'], $pedido['email'], (int) $idCoordenacao, $idEscola,
     ]);
-    $situacao = planoDaEscola($conexao, $idEscola, true);
+    $situacao = planoDaEscola($conexao, $idEscola, true, true);
 } catch (PDOException $erroBanco) {
     // A assinatura existe no Asaas mas não foi gravada: desfaz lá para não cobrar sem a escola ver.
     [, , $erroAoDesfazer] = chamarAsaas('DELETE', '/subscriptions/' . rawurlencode($idAssinatura));

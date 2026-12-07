@@ -89,8 +89,14 @@ services:
       - key: AGENDADOR_CHAVE
         sync: false
       # Planos por escola e cobrança pelo Asaas. Desligada (vazio ou 0),
-      # tudo funciona como antes. Antes de ligar: docs/COBRANCA.md.
+      # tudo funciona como antes. Ligada, a escola sem plano pago (ou
+      # cortesia) fica bloqueada: antes de ligar, dê cortesia ou crie a
+      # assinatura das escolas que já usam o sistema (docs/COBRANCA.md).
       - key: COBRANCA_ATIVA
+        sync: false
+      # Dias de teste para a escola que ainda não pagou, contados da
+      # primeira conta aprovada dela. Vazio ou 0: sem teste.
+      - key: DIAS_DE_TESTE
         sync: false
       # https://api-sandbox.asaas.com/v3 (testes) ou https://api.asaas.com/v3.
       - key: ASAAS_API_URL

@@ -159,7 +159,7 @@ BANCO_DE_TESTE=1 API_URL=http://127.0.0.1:8080 API_COBRANCA_URL=http://127.0.0.1
 ```
 
 A seção "Planos e cobrança" precisa da mesma API rodando uma segunda vez,
-com `COBRANCA_ATIVA=1`, no mesmo banco (`API_COBRANCA_URL`), e das
+com `COBRANCA_ATIVA=1` e `DIAS_DE_TESTE=14`, no mesmo banco (`API_COBRANCA_URL`), e das
 variáveis `ASAAS_*` apontando para o Asaas falso. O jeito mais simples é o
 Docker:
 
@@ -402,7 +402,8 @@ a variável para simular redes diferentes.
 | `EMAIL_API_URL`, `EMAIL_API_TOKEN`, `EMAIL_REMETENTE` | para o cadastro | E-mail por HTTP, no formato da API do Resend (`{from, to[], subject, text, html}` com token Bearer): o link de confirmação de quem se cadastra, os avisos de aprovação e os avisos por e-mail aos responsáveis. O Render não tem servidor de e-mail, então `mail()` não entrega nada lá. Sem provedor, a equipe do sistema confirma o e-mail das contas novas à mão em `/admin`. |
 | `SMTP_REMETENTE` | não | Alternativa ao e-mail por HTTP: remetente para o `mail()` do PHP, num servidor com sendmail. |
 | `CONFIAR_PROXY` | no Render | `1` quando a API fica atrás de um proxy (o balanceador do Render): o formulário de contato do site lê o IP do último endereço do `X-Forwarded-For` (o que o balanceador acrescentou), para o limite por rede. Sem ela vale o `REMOTE_ADDR`. Nunca ligue num servidor exposto direto: qualquer um forja o cabeçalho. |
-| `COBRANCA_ATIVA` | não | `1` liga os planos por escola (Básico R$ 300, Pro R$ 500) e a cobrança pelo Asaas. **Desligada (padrão), tudo funciona como antes**: todas as escolas têm envio automático e nada é cobrado. Ver `docs/COBRANCA.md`. |
+| `COBRANCA_ATIVA` | não | `1` liga os planos por escola (Básico R$ 300, Pro R$ 500) e a cobrança pelo Asaas. **Desligada (padrão), tudo funciona como antes**: todas as escolas têm envio automático e nada é cobrado. **Ligada, a escola sem plano pago, cortesia ou teste fica bloqueada** (403 `assinatura_necessaria` em tudo, menos entrar, conta, plano e suporte): antes de ligar, dê cortesia ou crie a assinatura das escolas que já usam o sistema. Ver `docs/COBRANCA.md`. |
+| `DIAS_DE_TESTE` | não | Dias de teste da escola que ainda não pagou, contados da primeira conta aprovada dela (padrão 0: sem teste). No teste a escola usa tudo do Básico. Só vale com `COBRANCA_ATIVA`. |
 | `ASAAS_API_URL` | com a cobrança | API do Asaas: `https://api-sandbox.asaas.com/v3` (testes) ou `https://api.asaas.com/v3` (produção). |
 | `ASAAS_API_KEY` | com a cobrança | Chave de API da conta do Asaas que recebe (começa com `$aact_`). Vai no cabeçalho `access_token`. Se o `$` do começo se perder (alguns painéis e `.env` o tratam como variável), a API o devolve. |
 | `ASAAS_WEBHOOK_TOKEN` | com a cobrança | Token (32+ caracteres aleatórios) que o Asaas manda no cabeçalho `asaas-access-token` dos avisos em `pagamento/webhook.php`. Sem ele, o webhook responde 503. |

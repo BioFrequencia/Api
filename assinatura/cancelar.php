@@ -44,7 +44,7 @@ try {
             processando_desde = NULL, atualizado_em = NOW(), atualizado_por = ?
         WHERE id_escola = ?
     ")->execute([(int) $idCoordenacao, $idEscola]);
-    $situacao = planoDaEscola($conexao, $idEscola, true);
+    $situacao = planoDaEscola($conexao, $idEscola, true, true);
 } catch (PDOException $erroBanco) {
     error_log("[BioFrequenciaApi] Assinatura da escola $idEscola cancelada no Asaas e não gravada.");
     falharComAssinaturaTravada($conexao, $idEscola, 'Erro no servidor ao gravar o cancelamento. Tente de novo.', 500, [], $erroBanco);

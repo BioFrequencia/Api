@@ -4,7 +4,8 @@
 # .htaccess) e provedores falsos de WhatsApp, e-mail e Asaas. Nenhum
 # serviço externo é chamado e nenhuma mensagem real é enviada. A API sobe
 # duas vezes no mesmo banco: "api" com a cobrança desligada (como hoje) e
-# "api-cobranca" com COBRANCA_ATIVA=1 (planos e mensalidades).
+# "api-cobranca" com COBRANCA_ATIVA=1 e 14 dias de teste (planos,
+# mensalidades e o bloqueio da escola sem plano).
 #
 #   docker compose -f docker-compose.teste.yml up -d --build --wait api api-cobranca provedores-falsos
 #   docker compose -f docker-compose.teste.yml run --rm testes
@@ -105,6 +106,8 @@ services:
       <<: *variaveis
       PORT: "8080"
       COBRANCA_ATIVA: "1"
+      # Período de teste das escolas sem plano (os testes mudam a data das contas).
+      DIAS_DE_TESTE: "14"
     healthcheck:
       test: ["CMD", "php", "-r", "exit(str_contains((string) @file_get_contents('http://127.0.0.1:8080/health.php'), '\"sucesso\":true') ? 0 : 1);"]
       interval: 2s

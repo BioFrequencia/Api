@@ -11,10 +11,15 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
 /**
  * Dados da conta: nome da coordenação, e-mail (o login) e nome da escola.
  *
- * plano: o resumo do plano da escola, para o site mostrar o selo e o aviso
- * de pagamento sem outra chamada - { cobranca_ativa, plano_efetivo,
- * situacao, envio_automatico, em_carencia, link_pagamento } (os detalhes
- * em assinatura/situacao.php).
+ * plano: o resumo do plano da escola, para o site e os apps decidirem para
+ * onde levar quem entrou e mostrarem o selo e os avisos sem outra chamada
+ * (os detalhes em assinatura/situacao.php):
+ *   { cobranca_ativa, plano_efetivo, situacao, envio_automatico,
+ *     acesso: "liberado"|"bloqueado", motivo_acesso, mensagem_acesso,
+ *     acesso_ate, em_teste, teste_ate, dias_restantes_teste,
+ *     em_carencia, carencia_ate, link_pagamento, pode_gerenciar }
+ * Com acesso "bloqueado", os outros endpoints da escola respondem 403
+ * "assinatura_necessaria" (helpers/acesso.php); este continua aberto.
  */
 $idCoordenacao = (int) autenticar();
 
@@ -23,14 +28,24 @@ try {
     if ($perfil === null) {
         enviarErro("Conta de coordenação não encontrada.", 404);
     }
-    $plano = planoDaEscola($conexao, escolaDaCoordenacao($conexao, $idCoordenacao));
+    $gestao = $perfil['papel'] === 'gestor';
+    $plano = planoDaEscola($conexao, escolaDaCoordenacao($conexao, $idCoordenacao), false, $gestao);
     $perfil['plano'] = [
         'cobranca_ativa' => $plano['cobranca_ativa'],
         'plano_efetivo' => $plano['plano_efetivo'],
         'situacao' => $plano['situacao'],
         'envio_automatico' => $plano['recursos']['envio_automatico'],
+        'acesso' => $plano['acesso'],
+        'motivo_acesso' => $plano['motivo_acesso'],
+        'mensagem_acesso' => $plano['mensagem_acesso'],
+        'acesso_ate' => $plano['acesso_ate'],
+        'em_teste' => $plano['em_teste'],
+        'teste_ate' => $plano['teste_ate'],
+        'dias_restantes_teste' => $plano['dias_restantes_teste'],
         'em_carencia' => $plano['em_carencia'],
+        'carencia_ate' => $plano['carencia_ate'],
         'link_pagamento' => $plano['link_pagamento'],
+        'pode_gerenciar' => $gestao,
     ];
     enviarSucesso("Dados da conta.", $perfil);
 } catch (PDOException $erro) {

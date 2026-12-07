@@ -9,6 +9,8 @@
  * que device_secret fica em texto puro no banco.
  */
 
+require_once __DIR__ . '/acesso.php';
+
 function assinaturaCheckin(string $deviceUuid, string $tipo, string $timestamp, string $segredo): string {
     return hash_hmac('sha256', "$deviceUuid|$tipo|$timestamp", $segredo);
 }
@@ -84,6 +86,9 @@ function exigirDispositivoAssinado(PDO $conexao, $deviceUuid, $tipo, $timestamp,
     if (!hash_equals($esperada, strtolower($assinatura))) {
         enviarErro("Assinatura inválida.", 401);
     }
+
+    // Escola sem plano pago (cobrança ligada): o celular também para.
+    exigirAcessoDaEscolaDoDispositivo($conexao, (int) $dispositivo['id_escola']);
 
     $dispositivo['momento_utc'] = $momento->format('Y-m-d H:i:s');
     return $dispositivo;

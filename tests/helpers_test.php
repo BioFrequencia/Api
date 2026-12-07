@@ -42,6 +42,7 @@ require_once __DIR__ . '/../helpers/contatoComercial.php';
 require_once __DIR__ . '/../helpers/plano.php';
 require_once __DIR__ . '/../helpers/asaas.php';
 require_once __DIR__ . '/../helpers/assinatura.php';
+require_once __DIR__ . '/../helpers/acesso.php';
 
 $totalTestes = 0;
 $falhas = [];
@@ -1558,6 +1559,146 @@ afirmar('resumo: quem paga só vai para a gestão; o documento sai formatado', !
 afirmar('resumo: sem assinatura', resumoDaAssinatura(null, true, $hojePlano)['situacao'] === 'sem_assinatura'
     && resumoDaAssinatura(null, true, $hojePlano)['plano'] === null && resumoDaAssinatura(null, false, $hojePlano)['cobranca_ativa'] === false);
 
+// Acesso: os dois planos são pagos; sem plano em dia (nem teste), a escola fica bloqueada.
+$acesso = fn(?array $a, bool $cobranca = true, ?string $inicio = null, int $dias = 0) => acessoDaEscola($a, $cobranca, $hojePlano, $inicio, $dias);
+$liberado = fn(?array $a, ?string $inicio = null, int $dias = 0) => $acesso($a, true, $inicio, $dias)['acesso'] === 'liberado';
+$motivoAcesso = fn(?array $a, ?string $inicio = null, int $dias = 0) => $acesso($a, true, $inicio, $dias)['motivo_acesso'];
+afirmar('acesso: cobrança desligada = liberado, como antes (mesmo sem assinatura ou cancelada)', $acesso(null, false) === [
+    'acesso' => 'liberado', 'motivo_acesso' => 'cobranca_desligada', 'acesso_ate' => null, 'em_teste' => false, 'teste_ate' => null,
+    'dias_restantes_teste' => null, 'acesso_em_carencia' => false]
+    && $acesso($assinaturaTeste(['situacao' => 'cancelada']), false)['acesso'] === 'liberado');
+afirmar('acesso: sem assinatura e sem teste = bloqueado (sem_assinatura)', !$liberado(null) && $motivoAcesso(null) === 'sem_assinatura'
+    && $acesso(null)['acesso_ate'] === null);
+afirmar('acesso: a linha "sem_assinatura" (assinar que falhou no Asaas) é como não ter assinatura',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'sem_assinatura', 'plano' => 'basico'])) === 'sem_assinatura');
+afirmar('acesso: cortesia = liberado sem data', $acesso($assinaturaTeste(['situacao' => 'cortesia']))['motivo_acesso'] === 'cortesia'
+    && $acesso($assinaturaTeste(['situacao' => 'cortesia']))['acesso_ate'] === null);
+afirmar('acesso: Básico pago = liberado (o Básico também é pago e também libera o sistema)',
+    $liberado($assinaturaTeste(['plano' => 'basico', 'pago_ate' => '2027-04-01'])) && $motivoAcesso($assinaturaTeste(['plano' => 'basico', 'pago_ate' => '2027-04-01'])) === 'em_dia'
+    && $acesso($assinaturaTeste(['plano' => 'basico', 'pago_ate' => '2027-04-01']))['acesso_ate'] === '2027-04-08');
+afirmar('acesso: "ativa" marcada à mão sem data = liberado', $motivoAcesso($assinaturaTeste([])) === 'em_dia');
+afirmar('acesso: ativa com o período pago vencido, dentro da carência = liberado em carência (aviso de atraso perdido)',
+    $acesso($assinaturaTeste(['pago_ate' => '2027-03-05']))['motivo_acesso'] === 'carencia' && $acesso($assinaturaTeste(['pago_ate' => '2027-03-05']))['acesso_em_carencia'] === true);
+afirmar('acesso: ativa vencida há mais que a carência = bloqueado (pagamento_em_atraso)', $motivoAcesso($assinaturaTeste(['pago_ate' => '2027-03-02'])) === 'pagamento_em_atraso');
+afirmar('acesso: primeira mensalidade aguardando, antes do vencimento = liberado até o vencimento + 7',
+    $acesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-12']))['motivo_acesso'] === 'aguardando_pagamento'
+    && $acesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-12']))['acesso_ate'] === '2027-03-19'
+    && $acesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-12']))['acesso_em_carencia'] === false);
+afirmar('acesso: primeira mensalidade vencida: liberado até o último dia da carência, bloqueado no dia seguinte',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-03'])) === 'carencia'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-02'])) === 'pagamento_em_atraso');
+afirmar('acesso: aguardando sem vencimento (cobrança removida no Asaas) = bloqueado', !$liberado($assinaturaTeste(['situacao' => 'aguardando_pagamento'])));
+afirmar('acesso: em atraso, o último dia da carência ainda libera; o seguinte bloqueia',
+    $liberado($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-03-03']))
+    && $acesso($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-03-03']))['acesso_ate'] === '2027-03-10'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-03-02'])) === 'pagamento_em_atraso');
+afirmar('acesso: primeira mensalidade em atraso (nunca pagou) conta a carência do vencimento',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'em_atraso', 'em_atraso_desde' => '2027-03-05'])) === 'carencia'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'em_atraso', 'vencimento' => '2027-03-01'])) === 'pagamento_em_atraso'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'em_atraso'])) === 'pagamento_em_atraso');
+afirmar('acesso: cancelada vale até o fim do período pago, sem carência',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'cancelada', 'pago_ate' => '2027-03-10'])) === 'cancelada_ate_fim_do_periodo'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'cancelada', 'pago_ate' => '2027-03-09'])) === 'assinatura_cancelada'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'cancelada'])) === 'assinatura_cancelada');
+$emTeste = $acesso(null, true, '2027-03-01', 14);
+afirmar('teste: 14 dias a partir da primeira conta (01/03 a 14/03), faltam 5 com hoje 10/03', $emTeste['acesso'] === 'liberado'
+    && $emTeste['motivo_acesso'] === 'periodo_de_teste' && $emTeste['em_teste'] === true && $emTeste['teste_ate'] === '2027-03-14'
+    && $emTeste['dias_restantes_teste'] === 5 && $emTeste['acesso_ate'] === '2027-03-14');
+afirmar('teste: o último dia ainda libera (1 dia restante); o seguinte é "teste_encerrado"', $acesso(null, true, '2027-02-25', 14)['dias_restantes_teste'] === 1
+    && $motivoAcesso(null, '2027-02-24', 14) === 'teste_encerrado' && $acesso(null, true, '2027-02-24', 14)['em_teste'] === false
+    && $acesso(null, true, '2027-02-24', 14)['teste_ate'] === '2027-03-09' && $acesso(null, true, '2027-02-24', 14)['dias_restantes_teste'] === null);
+afirmar('teste: DIAS_DE_TESTE 0 (padrão) = sem teste', $motivoAcesso(null, '2027-03-09', 0) === 'sem_assinatura');
+afirmar('teste: escola sem conta (sem início) não tem teste', $motivoAcesso(null, null, 30) === 'sem_assinatura');
+afirmar('teste: assinar durante o teste não o encurta (aguardando dentro do teste continua liberado)',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-02-20']), '2027-03-01', 14) === 'periodo_de_teste');
+afirmar('teste: pago em dia prevalece sobre o teste, que continua informado', $motivoAcesso($assinaturaTeste(['pago_ate' => '2027-04-01']), '2027-03-01', 14) === 'em_dia'
+    && $acesso($assinaturaTeste(['pago_ate' => '2027-04-01']), true, '2027-03-01', 14)['dias_restantes_teste'] === 5);
+afirmar('teste: acabou o teste com a mensalidade sem pagar = pagamento_em_atraso (não "teste_encerrado")',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-02-01']), '2027-01-01', 14) === 'pagamento_em_atraso');
+afirmar('DIAS_DE_TESTE: número de dias; vazio, negativo ou texto = 0; teto de 365', diasDeTesteDoValor('14') === 14
+    && diasDeTesteDoValor(' 30 ') === 30 && diasDeTesteDoValor('') === 0 && diasDeTesteDoValor(false) === 0 && diasDeTesteDoValor('-5') === 0
+    && diasDeTesteDoValor('dez') === 0 && diasDeTesteDoValor('9999') === 365);
+
+// Bloqueada nunca manda sozinha: o Pro (envio automático) só existe com o acesso liberado.
+$situacoesAcesso = [];
+foreach (['basico', 'pro'] as $planoGravado) {
+    foreach (SITUACOES_ASSINATURA as $situacaoGravada) {
+        foreach ([null, '2027-02-01', '2027-03-05', '2027-03-10', '2027-04-01'] as $pagoGravado) {
+            foreach ([null, '2027-02-20', '2027-03-08'] as $vencimentoGravado) {
+                $linhaGravada = ['plano' => $planoGravado, 'plano_pendente' => null, 'situacao' => $situacaoGravada, 'pago_ate' => $pagoGravado,
+                    'vencimento' => $vencimentoGravado, 'em_atraso_desde' => $vencimentoGravado];
+                if (acessoDaEscola($linhaGravada, true, $hojePlano)['acesso'] === 'bloqueado'
+                    && direitosDaEscola($linhaGravada, true, $hojePlano)['recursos']['envio_automatico']) {
+                    $situacoesAcesso[] = "$planoGravado/$situacaoGravada/$pagoGravado/$vencimentoGravado";
+                }
+            }
+        }
+    }
+}
+afirmar('acesso: nenhuma combinação bloqueada tem envio automático', $situacoesAcesso === []);
+
+$resumoBloqueado = resumoDaAssinatura($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-02-01']), true, $hojePlano, false, [null, 0], true);
+afirmar('resumo: traz o acesso, o motivo e a mensagem (sem o campo interno de carência)', $resumoBloqueado['acesso'] === 'bloqueado'
+    && $resumoBloqueado['motivo_acesso'] === 'pagamento_em_atraso' && str_contains((string) $resumoBloqueado['mensagem_acesso'], 'Escola › Plano')
+    && !array_key_exists('acesso_em_carencia', $resumoBloqueado) && $resumoBloqueado['plano_efetivo'] === 'basico');
+$resumoCarenciaBasico = resumoDaAssinatura($assinaturaTeste(['plano' => 'basico', 'situacao' => 'em_atraso', 'pago_ate' => '2027-03-05']), true, $hojePlano);
+afirmar('resumo: Básico em atraso na carência mostra a carência do acesso', $resumoCarenciaBasico['em_carencia'] === true
+    && $resumoCarenciaBasico['carencia_ate'] === '2027-03-12' && $resumoCarenciaBasico['plano_efetivo'] === 'basico');
+$resumoTeste = resumoDaAssinatura(null, true, $hojePlano, false, ['2027-03-01', 14]);
+afirmar('resumo: no teste, os dias restantes', $resumoTeste['acesso'] === 'liberado' && $resumoTeste['dias_restantes_teste'] === 5
+    && $resumoTeste['plano_efetivo'] === 'basico' && str_contains((string) $resumoTeste['mensagem_acesso'], 'faltam 5 dias'));
+
+afirmar('mensagem de acesso: bloqueado, a gestão recebe o caminho do pagamento', mensagemDoAcesso($acesso(null), true)
+    === 'O acesso da escola ao BioFrequência está bloqueado porque a escola ainda não escolheu um plano. Para liberar, escolha um plano e faça o pagamento em Escola › Plano, no site. Nenhum dado foi apagado.');
+afirmar('mensagem de acesso: bloqueado, o resto da equipe é mandado à gestão', mensagemDoAcesso($acesso($assinaturaTeste(['situacao' => 'cancelada'])), false)
+    === 'O acesso da escola ao BioFrequência está bloqueado porque a assinatura foi cancelada. Peça à gestão da escola para regularizar o plano. Nenhum dado foi apagado.');
+afirmar('mensagem de acesso: carência com a data; em dia e cortesia sem mensagem',
+    mensagemDoAcesso($acesso($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-03-05'])), true) === 'A mensalidade está em atraso. O acesso continua até 12/03/2027. Pague em Escola › Plano para não perder o acesso.'
+    && mensagemDoAcesso($acesso($assinaturaTeste(['pago_ate' => '2027-04-01'])), true) === null && mensagemDoAcesso($acesso(null, false), true) === null);
+afirmar('mensagem de acesso: último dia do teste', mensagemDoAcesso($acesso(null, true, '2027-02-25', 14), false) === 'Período de teste: hoje é o último dia.');
+afirmar('mensagem de acesso: primeira mensalidade só para a gestão', mensagemDoAcesso($acesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-12'])), false) === null
+    && str_contains((string) mensagemDoAcesso($acesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-12'])), true), '19/03/2027'));
+
+// Onde o bloqueio vale (helpers/acesso.php): lista fechada, por arquivo.
+afirmar('bloqueio: login, conta, plano/pagamento e suporte continuam abertos', endpointLiberadoSemAssinatura('conta/perfil.php')
+    && endpointLiberadoSemAssinatura('conta/sair.php') && endpointLiberadoSemAssinatura('conta/renovarSessao.php')
+    && endpointLiberadoSemAssinatura('conta/alterarSenha.php') && endpointLiberadoSemAssinatura('assinatura/situacao.php')
+    && endpointLiberadoSemAssinatura('assinatura/assinar.php') && endpointLiberadoSemAssinatura('suporte/abrirChamado.php')
+    && endpointLiberadoSemAssinatura('admin/escolas.php'));
+afirmar('bloqueio: dados da escola, biometria e endpoints desconhecidos bloqueiam (padrão: bloqueado)', !endpointLiberadoSemAssinatura('user/dashboard.php')
+    && !endpointLiberadoSemAssinatura('notificacao/enviar.php') && !endpointLiberadoSemAssinatura('biometria/identificarFacial.php')
+    && !endpointLiberadoSemAssinatura('presenca/registrar.php') && !endpointLiberadoSemAssinatura('escola/canais.php')
+    && !endpointLiberadoSemAssinatura('conta/novoEndpoint.php') && !endpointLiberadoSemAssinatura('assinatura/../user/dashboard.php')
+    && !endpointLiberadoSemAssinatura('') && !endpointLiberadoSemAssinatura(null));
+afirmar('bloqueio: o caminho do endpoint vem do arquivo, relativo à raiz da API', caminhoDentroDaRaiz('/var/www/html/conta/perfil.php', '/var/www/html') === 'conta/perfil.php'
+    && caminhoDentroDaRaiz('C:\\api\\conta\\perfil.php', 'C:\\api\\') === 'conta/perfil.php'
+    && caminhoDentroDaRaiz('/var/www/html2/conta/perfil.php', '/var/www/html') === null && caminhoDentroDaRaiz('', '/var/www/html') === null);
+// Todo endpoint com dados passa por autenticar() (e pelo bloqueio); os sem login são só estes.
+$raizApi = realpath(__DIR__ . '/..');
+$semLogin = [];
+$arquivosApi = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($raizApi, FilesystemIterator::SKIP_DOTS));
+foreach ($arquivosApi as $arquivoApi) {
+    $caminhoApi = caminhoDentroDaRaiz($arquivoApi->getPathname(), $raizApi);
+    if ($arquivoApi->getExtension() !== 'php' || $caminhoApi === null
+        || preg_match('#^(vendor|helpers|tests|config|database|Authentication|\.)#', $caminhoApi)) {
+        continue;
+    }
+    if (!preg_match('/^\s*(\$\w+\s*=\s*)?(\(int\)\s*)?autenticar\(\)\s*;/m', (string) file_get_contents($arquivoApi->getPathname()))) {
+        $semLogin[] = $caminhoApi;
+    }
+}
+sort($semLogin);
+afirmar('bloqueio: os únicos endpoints sem autenticar() são os públicos, o do agendador e os do celular do aluno (que tem o próprio bloqueio)', $semLogin === [
+    'conta/confirmarEmail.php', 'conta/esqueciSenha.php', 'conta/redefinirSenha.php', 'conta/reenviarConfirmacao.php',
+    'digital/checkinBiometrico.php', 'erro.php', 'escola/buscar.php', 'health.php', 'notificacao/resumoPeriodico.php',
+    'ocorrencia/enviarOcorrencia.php', 'pagamento/webhook.php', 'publico/contato.php', 'user/addCoord.php', 'user/marcarFalta.php',
+    'user/selectCoord.php', 'user/verificarEmail.php',
+]);
+afirmar('bloqueio: todo endpoint da lista aberta existe (sem erro de digitação)',
+    array_filter(ENDPOINTS_LIBERADOS_SEM_ASSINATURA, fn($e) => !is_file($raizApi . '/' . $e)) === []);
+afirmar('bloqueio: o 403 traz o código fixo e se a conta pode resolver', dadosDeAssinaturaNecessaria($acesso(null), true) === [
+    'codigo' => 'assinatura_necessaria', 'acesso' => 'bloqueado', 'motivo_acesso' => 'sem_assinatura', 'pode_gerenciar' => true]);
+
 // O portão do envio automático (entregarMensagem): nada vai ao provedor.
 $respTeste = ['telefone_responsavel' => '(11) 99999-0001', 'email_responsavel' => 'resp@exemplo.test'];
 $canalProprio = ['whatsapp' => ['credencial' => null, 'remetente' => '5511333300001'], 'email' => ['credencial' => null, 'remetente' => 'sec@escola.test']];
@@ -1570,6 +1711,9 @@ afirmar('plano Básico: sem contato continua erro', entregaManual('email', ['ema
     && entregaManual('whatsapp', ['telefone_responsavel' => '123'], 'Olá.')[0] === ENVIO_FALHOU);
 putenv('COBRANCA_ATIVA=1');
 afirmar('cobrança ligada: sem saber a escola, o envio é manual', entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Oi', null, null)[0] === ENVIO_SEM_PROVEDOR);
+afirmar('cobrança ligada: a escola que diz ter envio automático, sem como conferir o plano no banco, fica no envio manual',
+    entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Oi', null, ['envio_automatico' => true, 'canais' => $canalProprio])[0] === ENVIO_SEM_PROVEDOR
+    && envioAutomaticoNaEntrega(['id_escola' => 1, 'envio_automatico' => true]) === false && envioAutomaticoNaEntrega(['envio_automatico' => false]) === false);
 putenv('COBRANCA_ATIVA');
 afirmar('linkEmail: mailto com assunto e texto, quebras como %0D%0A',
     linkEmail('resp@exemplo.test', 'Aviso da escola', "Linha 1\nLinha 2") === 'mailto:resp@exemplo.test?subject=Aviso%20da%20escola&body=Linha%201%0D%0ALinha%202');

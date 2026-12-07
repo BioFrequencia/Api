@@ -234,7 +234,7 @@ function mensagemAvisoRegistro(string $escola, string $aluno, string $tipo, stri
 function entregarMensagem(string $canal, array $responsavel, string $assunto, string $mensagem, ?string $chave = null, ?array $escola = null): array {
     // O plano decide aqui, antes de qualquer provedor. Sem a escola (não
     // acontece nos caminhos de hoje), vale a cobrança: ligada, envio manual.
-    if (!($escola['envio_automatico'] ?? !cobrancaAtiva())) {
+    if (!envioAutomaticoNaEntrega($escola)) {
         return entregaManual($canal, $responsavel, $mensagem);
     }
     $proprio = $escola['canais'][$canal] ?? null;
@@ -266,6 +266,20 @@ function entregarMensagem(string $canal, array $responsavel, string $assunto, st
     }
     [$resultado, $motivo] = enviarEmailResponsavel($email, $assunto, $mensagem, $chave, $responderPara);
     return [$resultado, $mensagem, $motivo, $resultado === ENVIO_SEM_PROVEDOR ? null : remetenteDoSistema()];
+}
+
+/**
+ * A mensagem pode sair sozinha? Com a cobrança ligada, não confia só no
+ * que veio em $escola: confere de novo o plano da escola no banco (guardado
+ * na requisição), para nenhum caminho novo mandar pelo Básico.
+ */
+function envioAutomaticoNaEntrega(?array $escola): bool {
+    $liberado = ($escola['envio_automatico'] ?? !cobrancaAtiva()) === true;
+    if (!$liberado || !cobrancaAtiva()) {
+        return $liberado;
+    }
+    $conexao = $GLOBALS['conexao'] ?? null;
+    return isset($escola['id_escola']) && $conexao instanceof PDO && envioAutomaticoLiberado($conexao, (int) $escola['id_escola']);
 }
 
 /**

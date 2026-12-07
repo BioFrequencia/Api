@@ -14,8 +14,10 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *   { busca?, situacao?, pagina? }   25 por página; só as escolas que usam o
  *   sistema (com conta) ou que já têm assinatura
  *   -> { cobranca_ativa, configuracao_faltando: [...], totais: {situacao: n},
+ *        bloqueadas_com_cobranca: n,
  *        escolas: [{ id_escola, nome_escola, municipio, contas_ativas, plano,
- *                    plano_pendente, situacao, plano_efetivo, envio_automatico,
+ *                    plano_pendente, situacao, acesso, motivo_acesso, acesso_ate,
+ *                    teste_ate, plano_efetivo, envio_automatico,
  *                    em_carencia, vencimento, pago_ate, em_atraso_desde,
  *                    link_pagamento, asaas_cliente_id, asaas_assinatura_id,
  *                    pagador_nome, pagador_email, observacao, atualizado_em,
@@ -23,6 +25,11 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *        eventos_recentes: [{ id_evento, tipo, id_escola, recebido_em,
  *                             processado_em, erro }],
  *        pagina_atual, total_paginas, total_registros }
+ *
+ * acesso/motivo_acesso/acesso_ate/teste_ate e bloqueadas_com_cobranca dizem
+ * como fica cada escola COM a cobrança ligada, mesmo antes de ligar: antes
+ * de ligar, nenhuma escola que deve continuar usando pode estar
+ * "bloqueado" (dê cortesia ou registre o pagamento).
  */
 $idCoordenacao = autenticar();
 exigirAdministrador($conexao, $idCoordenacao);
@@ -59,6 +66,7 @@ try {
     $stmt = $conexao->prepare("
         SELECT e.id_escola, e.nome_escola, e.municipio,
                (SELECT COUNT(*) FROM tb_coordenacao c WHERE c.id_escola = e.id_escola AND c.situacao = 'ativo') AS contas_ativas,
+               " . sqlInicioDoTeste('e.id_escola') . " AS inicio_teste,
                a.plano, a.plano_pendente, COALESCE(a.situacao, 'sem_assinatura') AS situacao,
                to_char(a.vencimento, 'YYYY-MM-DD') AS vencimento, to_char(a.pago_ate, 'YYYY-MM-DD') AS pago_ate,
                to_char(a.em_atraso_desde, 'YYYY-MM-DD') AS em_atraso_desde, a.link_pagamento,
@@ -71,14 +79,22 @@ try {
     $stmt->execute($parametros);
     $hoje = hojeNaEscola();
     $cobranca = cobrancaAtiva();
-    $escolas = array_map(function ($linha) use ($hoje, $cobranca) {
+    $diasTeste = diasDeTeste();
+    $escolas = array_map(function ($linha) use ($hoje, $cobranca, $diasTeste) {
         $linha['id_escola'] = (int) $linha['id_escola'];
         $linha['contas_ativas'] = (int) $linha['contas_ativas'];
-        $direitos = direitosDaEscola($linha['plano'] === null ? null : $linha, $cobranca, $hoje);
+        $assinatura = $linha['plano'] === null ? null : $linha;
+        $direitos = direitosDaEscola($assinatura, $cobranca, $hoje);
+        $acesso = acessoDaEscola($assinatura, true, $hoje, $linha['inicio_teste'], $diasTeste);
+        unset($linha['inicio_teste']);
         return $linha + [
+            'acesso' => $acesso['acesso'],
+            'motivo_acesso' => $acesso['motivo_acesso'],
+            'acesso_ate' => $acesso['acesso_ate'],
+            'teste_ate' => $acesso['teste_ate'],
             'plano_efetivo' => $direitos['plano_efetivo'],
             'envio_automatico' => $direitos['recursos']['envio_automatico'],
-            'em_carencia' => $direitos['em_carencia'],
+            'em_carencia' => $direitos['em_carencia'] || $acesso['acesso_em_carencia'],
         ];
     }, $stmt->fetchAll(PDO::FETCH_ASSOC));
 
@@ -91,6 +107,17 @@ try {
     ");
     foreach ($contagem->fetchAll(PDO::FETCH_ASSOC) as $linha) {
         $totais[$linha['situacao']] = (int) $linha['total'];
+    }
+    $todas = $conexao->query("
+        SELECT a.plano, a.situacao, to_char(a.vencimento, 'YYYY-MM-DD') AS vencimento, to_char(a.pago_ate, 'YYYY-MM-DD') AS pago_ate,
+               to_char(a.em_atraso_desde, 'YYYY-MM-DD') AS em_atraso_desde, " . sqlInicioDoTeste('e.id_escola') . " AS inicio_teste
+        FROM tb_escola e LEFT JOIN tb_assinatura a ON a.id_escola = e.id_escola
+        WHERE a.id_escola IS NOT NULL OR EXISTS (SELECT 1 FROM tb_coordenacao c WHERE c.id_escola = e.id_escola)
+    ");
+    $bloqueadas = 0;
+    foreach ($todas->fetchAll(PDO::FETCH_ASSOC) as $linha) {
+        $acesso = acessoDaEscola($linha['plano'] === null ? null : $linha, true, $hoje, $linha['inicio_teste'], $diasTeste);
+        $bloqueadas += $acesso['acesso'] === 'bloqueado' ? 1 : 0;
     }
 
     $eventos = $conexao->query("
@@ -107,6 +134,7 @@ try {
         "cobranca_ativa"        => $cobranca,
         "configuracao_faltando" => configuracaoAsaasFaltando(),
         "totais"                => $totais,
+        "bloqueadas_com_cobranca" => $bloqueadas,
         "escolas"               => $escolas,
         "eventos_recentes"      => $eventos,
         "pagina_atual"          => $pagina,

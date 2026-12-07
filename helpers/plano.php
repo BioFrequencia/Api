@@ -14,11 +14,13 @@
  *
  * COBRANCA_ATIVA (variável de ambiente, padrão desligada): desligada, toda
  * escola funciona como hoje (envio automático para todas) e nenhuma tela
- * pede pagamento. Ligada, vale a assinatura: sem Pro ativo (ou cortesia), a
- * escola funciona como Básico.
+ * pede pagamento. Ligada, os dois planos são pagos: a escola só usa o
+ * sistema com o acesso liberado (acessoDaEscola: assinatura em dia,
+ * carência, cortesia ou período de teste) e, sem Pro ativo (ou cortesia),
+ * funciona como Básico.
  *
- * Plano e pagamento nunca apagam nem escondem dados, e o registro de
- * entradas, saídas e presença nunca para por causa de pagamento.
+ * Plano e pagamento nunca apagam dados: a escola bloqueada continua
+ * entrando, vê o plano e paga; tudo volta como estava.
  */
 
 require_once __DIR__ . '/tempo.php';
@@ -51,6 +53,17 @@ const MOTIVOS_ENVIO_MANUAL = [
     'pagamento_em_atraso' => 'Mensalidade em atraso: envio manual até o pagamento ser confirmado.',
 ];
 
+/** Por que o acesso está bloqueado: o pedaço da frase "...está bloqueado porque ___". */
+const MOTIVOS_ACESSO_BLOQUEADO = [
+    'sem_assinatura' => 'a escola ainda não escolheu um plano',
+    'teste_encerrado' => 'o período de teste terminou',
+    'pagamento_em_atraso' => 'a mensalidade não foi paga',
+    'assinatura_cancelada' => 'a assinatura foi cancelada',
+];
+
+/** Maior período de teste aceito em DIAS_DE_TESTE. */
+const MAXIMO_DIAS_DE_TESTE = 365;
+
 /** "1", "true", "sim", "on", "yes" (qualquer caixa) ligam. Função pura. */
 function valorLigado($valor): bool {
     return is_string($valor) && in_array(mb_strtolower(trim($valor)), ['1', 'true', 'sim', 'on', 'yes'], true);
@@ -58,6 +71,16 @@ function valorLigado($valor): bool {
 
 function cobrancaAtiva(): bool {
     return valorLigado(getenv('COBRANCA_ATIVA'));
+}
+
+/** Dias de teste da escola que ainda não pagou (DIAS_DE_TESTE; vazio ou inválido = 0, sem teste). Função pura sobre o texto. */
+function diasDeTesteDoValor($valor): int {
+    $texto = is_string($valor) ? trim($valor) : '';
+    return preg_match('/^\d{1,4}$/', $texto) ? min((int) $texto, MAXIMO_DIAS_DE_TESTE) : 0;
+}
+
+function diasDeTeste(): int {
+    return diasDeTesteDoValor(getenv('DIAS_DE_TESTE'));
 }
 
 /** 300.0 -> "R$ 300,00". Função pura. */
@@ -134,6 +157,129 @@ function direitosDaEscola(?array $assinatura, bool $cobrancaAtiva, string $hoje)
         : $resultado('basico', motivo: 'pagamento_em_atraso');
 }
 
+/**
+ * O acesso pela assinatura, sem o período de teste (função pura).
+ * @return array{0: bool, 1: string, 2: ?string, 3: bool} [liberado, motivo, último dia, em carência]
+ */
+function acessoPelaAssinatura(?array $assinatura, string $hoje): array {
+    $situacao = $assinatura['situacao'] ?? 'sem_assinatura';
+    $pagoAte = $assinatura['pago_ate'] ?? null;
+    // Pago (ou vencendo) até $base: depois dela, CARENCIA_DIAS de carência.
+    $comCarencia = function (?string $base, string $motivoEmDia) use ($hoje): array {
+        if ($base === null) {
+            return [false, 'pagamento_em_atraso', null, false];
+        }
+        $ate = somarDias($base, CARENCIA_DIAS);
+        if ($hoje > $ate) {
+            return [false, 'pagamento_em_atraso', null, false];
+        }
+        return $hoje > $base ? [true, 'carencia', $ate, true] : [true, $motivoEmDia, $ate, false];
+    };
+    switch ($situacao) {
+        case 'cortesia':
+            return [true, 'cortesia', null, false];
+        case 'ativa':
+            // Marcada à mão sem data: vale até a equipe mudar.
+            return $pagoAte === null ? [true, 'em_dia', null, false] : $comCarencia($pagoAte, 'em_dia');
+        case 'em_atraso':
+            $resultado = $comCarencia($pagoAte ?? $assinatura['em_atraso_desde'] ?? $assinatura['vencimento'] ?? null, 'em_dia');
+            return $resultado[0] ? [true, 'carencia', $resultado[2], true] : $resultado;
+        case 'aguardando_pagamento':
+            // A primeira mensalidade: vale até o vencimento dela (ou o fim de um período já pago) mais a carência.
+            $datas = array_filter([$pagoAte, $assinatura['vencimento'] ?? null]);
+            return $comCarencia($datas === [] ? null : max($datas), 'aguardando_pagamento');
+        case 'cancelada':
+            return $pagoAte !== null && $hoje <= $pagoAte
+                ? [true, 'cancelada_ate_fim_do_periodo', $pagoAte, false]
+                : [false, 'assinatura_cancelada', null, false];
+    }
+    return [false, 'sem_assinatura', null, false];
+}
+
+/**
+ * Se a escola pode usar o sistema hoje (função pura). Com a cobrança
+ * ligada, os dois planos são pagos; fica liberada com:
+ *  - cortesia;
+ *  - assinatura ativa: até o fim do período pago (pago_ate) mais a carência;
+ *  - aguardando o primeiro pagamento: até o vencimento mais a carência;
+ *  - em atraso: na carência;
+ *  - cancelada: até o fim do período já pago;
+ *  - período de teste: $diasTeste dias a partir de $inicioTeste (o dia da
+ *    primeira conta aprovada da escola), contando o primeiro dia. Vale
+ *    junto com a assinatura: assinar durante o teste não o encurta.
+ * Fora disso, bloqueada (login, plano, pagamento e suporte continuam).
+ *
+ * @return array{acesso: string, motivo_acesso: string, acesso_ate: ?string, em_teste: bool, teste_ate: ?string,
+ *               dias_restantes_teste: ?int, acesso_em_carencia: bool}
+ *   teste_ate: o último dia do teste (também depois que ele acabou); null sem teste.
+ */
+function acessoDaEscola(?array $assinatura, bool $cobrancaAtiva, string $hoje, ?string $inicioTeste = null, int $diasTeste = 0): array {
+    $testeAte = $cobrancaAtiva && $diasTeste > 0 && $inicioTeste !== null ? somarDias($inicioTeste, $diasTeste - 1) : null;
+    $emTeste = $testeAte !== null && $hoje >= $inicioTeste && $hoje <= $testeAte;
+    $resultado = fn(bool $liberado, string $motivo, ?string $ate = null, bool $emCarencia = false) => [
+        'acesso' => $liberado ? 'liberado' : 'bloqueado',
+        'motivo_acesso' => $motivo,
+        'acesso_ate' => $liberado ? $ate : null,
+        'em_teste' => $emTeste,
+        'teste_ate' => $testeAte,
+        'dias_restantes_teste' => $emTeste ? (int) (new DateTimeImmutable($hoje))->diff(new DateTimeImmutable($testeAte))->days + 1 : null,
+        'acesso_em_carencia' => $liberado && $emCarencia,
+    ];
+    if (!$cobrancaAtiva) {
+        return $resultado(true, 'cobranca_desligada');
+    }
+    [$liberado, $motivo, $ate, $emCarencia] = acessoPelaAssinatura($assinatura, $hoje);
+
+    if ($liberado && in_array($motivo, ['cortesia', 'em_dia'], true)) {
+        return $resultado(true, $motivo, $ate);
+    }
+    if ($emTeste) {
+        return $resultado(true, 'periodo_de_teste', $ate !== null && $ate > $testeAte ? $ate : $testeAte);
+    }
+    if ($liberado) {
+        return $resultado(true, $motivo, $ate, $emCarencia);
+    }
+    return $resultado(false, $motivo === 'sem_assinatura' && $testeAte !== null ? 'teste_encerrado' : $motivo);
+}
+
+/** "2027-03-14" -> "14/03/2027". Função pura. */
+function dataCurtaBr(string $data): string {
+    return (new DateTimeImmutable($data))->format('d/m/Y');
+}
+
+/**
+ * O que dizer sobre o acesso (função pura): por que está bloqueado e o que
+ * fazer, ou o aviso enquanto ainda está liberado (teste, carência,
+ * cancelamento). null quando não há nada a dizer. $gestao: quem pode
+ * resolver (escolher o plano e pagar) recebe o caminho; o resto da equipe,
+ * a quem pedir.
+ */
+function mensagemDoAcesso(array $acesso, bool $gestao): ?string {
+    $ate = $acesso['acesso_ate'] === null ? null : dataCurtaBr($acesso['acesso_ate']);
+    if ($acesso['acesso'] === 'bloqueado') {
+        $porque = MOTIVOS_ACESSO_BLOQUEADO[$acesso['motivo_acesso']] ?? 'falta regularizar o plano da escola';
+        return "O acesso da escola ao BioFrequência está bloqueado porque $porque. "
+            . ($gestao ? 'Para liberar, escolha um plano e faça o pagamento em Escola › Plano, no site.'
+                       : 'Peça à gestão da escola para regularizar o plano.')
+            . ' Nenhum dado foi apagado.';
+    }
+    switch ($acesso['motivo_acesso']) {
+        case 'periodo_de_teste':
+            $dias = (int) $acesso['dias_restantes_teste'];
+            return 'Período de teste: ' . ($dias === 1 ? 'hoje é o último dia.' : "faltam $dias dias.")
+                . ($gestao ? ' Escolha um plano em Escola › Plano para continuar usando depois.' : '');
+        case 'carencia':
+            return "A mensalidade está em atraso. O acesso continua até $ate."
+                . ($gestao ? ' Pague em Escola › Plano para não perder o acesso.' : ' Avise a gestão da escola.');
+        case 'aguardando_pagamento':
+            return $gestao ? "Falta pagar a primeira mensalidade. Pague em Escola › Plano até $ate para não perder o acesso." : null;
+        case 'cancelada_ate_fim_do_periodo':
+            return "A assinatura foi cancelada: o acesso continua até $ate."
+                . ($gestao ? ' Para continuar depois, assine de novo em Escola › Plano.' : '');
+    }
+    return null;
+}
+
 /** Os planos para a tela: nome, preço e o que liberam. Função pura. */
 function planosParaTela(): array {
     $planos = [];
@@ -164,16 +310,27 @@ function documentoMascarado(?string $documento): ?string {
 
 /**
  * A situação completa para a tela (função pura): a linha da assinatura, o
- * que vale hoje e os planos. $comPagador: só a gestão vê quem paga.
+ * que vale hoje (acesso e plano) e os planos. $comPagador: só a gestão vê
+ * quem paga. $teste: [início, dias] do período de teste (inicioDoTeste,
+ * diasDeTeste). $gestao: muda o texto de mensagem_acesso.
+ *
+ * em_carencia/carencia_ate: a carência do acesso ou do Pro (a mensalidade
+ * venceu e ainda está tudo liberado até carencia_ate).
  */
-function resumoDaAssinatura(?array $assinatura, bool $cobrancaAtiva, string $hoje, bool $comPagador = false): array {
+function resumoDaAssinatura(?array $assinatura, bool $cobrancaAtiva, string $hoje, bool $comPagador = false,
+                            array $teste = [null, 0], bool $gestao = false): array {
     $direitos = direitosDaEscola($assinatura, $cobrancaAtiva, $hoje);
+    $acesso = acessoDaEscola($assinatura, $cobrancaAtiva, $hoje, $teste[0], $teste[1]);
+    $emCarencia = $direitos['em_carencia'] || $acesso['acesso_em_carencia'];
+    $direitos['em_carencia'] = $emCarencia;
+    $direitos['carencia_ate'] = $emCarencia ? ($acesso['acesso_em_carencia'] ? $acesso['acesso_ate'] : $direitos['carencia_ate']) : null;
+    unset($acesso['acesso_em_carencia']);
     $resumo = [
         'cobranca_ativa' => $cobrancaAtiva,
         'plano' => $assinatura['plano'] ?? null,
         'plano_pendente' => $assinatura['plano_pendente'] ?? null,
         'situacao' => $assinatura['situacao'] ?? 'sem_assinatura',
-    ] + $direitos + [
+    ] + $acesso + ['mensagem_acesso' => mensagemDoAcesso($acesso, $gestao)] + $direitos + [
         'link_pagamento' => $assinatura['link_pagamento'] ?? null,
         'vencimento' => $assinatura['vencimento'] ?? null,
         'pago_ate' => $assinatura['pago_ate'] ?? null,
@@ -206,9 +363,45 @@ function linhaDaAssinatura(PDO $conexao, int $idEscola): ?array {
     return $linha === false ? null : $linha;
 }
 
+/** A subconsulta do início do teste ('YYYY-MM-DD') da escola $escola (coluna ou "?"). */
+function sqlInicioDoTeste(string $escola): string {
+    return "(SELECT to_char(COALESCE(
+            MIN(" . sqlDataNaEscola('COALESCE(ct.aprovado_em, ct.criado_em)') . ") FILTER (WHERE ct.situacao = 'ativo'),
+            MIN(" . sqlDataNaEscola('ct.criado_em') . ")), 'YYYY-MM-DD')
+        FROM tb_coordenacao ct WHERE ct.id_escola = $escola)";
+}
+
+/**
+ * O primeiro dia do período de teste da escola ('Y-m-d', no fuso dela): o
+ * da primeira conta aprovada (aprovada ou, sem a data, criada) ou, sem
+ * nenhuma aprovada ainda, o da primeira conta criada. null sem conta.
+ */
+function inicioDoTeste(PDO $conexao, int $idEscola): ?string {
+    $stmt = $conexao->prepare("SELECT " . sqlInicioDoTeste('?'));
+    $stmt->execute([$idEscola]);
+    $inicio = $stmt->fetchColumn();
+    return is_string($inicio) && $inicio !== '' ? $inicio : null;
+}
+
+/** [início, dias] do teste da escola; sem DIAS_DE_TESTE (ou com a cobrança desligada) nem lê o banco. */
+function testeDaEscola(PDO $conexao, int $idEscola): array {
+    $dias = diasDeTeste();
+    return $dias > 0 && cobrancaAtiva() ? [inicioDoTeste($conexao, $idEscola), $dias] : [null, 0];
+}
+
+/** O acesso da escola hoje (acessoDaEscola com o banco). */
+function acessoDaEscolaNoBanco(PDO $conexao, int $idEscola): array {
+    if (!cobrancaAtiva()) {
+        return acessoDaEscola(null, false, hojeNaEscola());
+    }
+    [$inicio, $dias] = testeDaEscola($conexao, $idEscola);
+    return acessoDaEscola(linhaDaAssinatura($conexao, $idEscola), true, hojeNaEscola(), $inicio, $dias);
+}
+
 /** A situação da escola para a tela (resumoDaAssinatura com o banco). */
-function planoDaEscola(PDO $conexao, int $idEscola, bool $comPagador = false): array {
-    return resumoDaAssinatura(linhaDaAssinatura($conexao, $idEscola), cobrancaAtiva(), hojeNaEscola(), $comPagador);
+function planoDaEscola(PDO $conexao, int $idEscola, bool $comPagador = false, bool $gestao = false): array {
+    return resumoDaAssinatura(linhaDaAssinatura($conexao, $idEscola), cobrancaAtiva(), hojeNaEscola(), $comPagador,
+        testeDaEscola($conexao, $idEscola), $gestao);
 }
 
 /**

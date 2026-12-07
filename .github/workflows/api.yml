@@ -43,7 +43,8 @@ env:
   # Como no Render: o IP do formulário de contato vem do X-Forwarded-For.
   CONFIAR_PROXY: "1"
   # Asaas falso (cobrança): a chave começa com "$" como a do Asaas (aqui o
-  # "$" é literal). A segunda API (porta 8081) tem COBRANCA_ATIVA=1.
+  # "$" é literal). A segunda API (porta 8081) tem COBRANCA_ATIVA=1 e
+  # DIAS_DE_TESTE=14.
   ASAAS_API_URL: http://127.0.0.1:8099/asaas/v3
   ASAAS_API_KEY: $aact_hmlg_000000000000_somente_ci
   ASAAS_WEBHOOK_TOKEN: token-do-webhook-asaas-somente-ci-0001
@@ -139,7 +140,7 @@ jobs:
           php -S 127.0.0.1:8099 tests/mock_provedores.php > /tmp/mock.log 2>&1 &
           # Vários processos: os testes disparam requisições simultâneas.
           PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8080 -t . > /tmp/api.log 2>&1 &
-          COBRANCA_ATIVA=1 PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8081 -t . > /tmp/api-cobranca.log 2>&1 &
+          COBRANCA_ATIVA=1 DIAS_DE_TESTE=14 PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8081 -t . > /tmp/api-cobranca.log 2>&1 &
           for porta in 8080 8081; do
             for _ in $(seq 1 30); do
               curl -sf http://127.0.0.1:$porta/health.php > /dev/null && break
@@ -285,7 +286,7 @@ jobs:
           docker run -d --name api --network host -e PORT=8080 $variaveis biofrequencia-api:ci
           esperar 8080
           # Só depois da primeira: as migrações automáticas já estão aplicadas.
-          docker run -d --name api-cobranca --network host -e PORT=8081 -e COBRANCA_ATIVA=1 $variaveis biofrequencia-api:ci
+          docker run -d --name api-cobranca --network host -e PORT=8081 -e COBRANCA_ATIVA=1 -e DIAS_DE_TESTE=14 $variaveis biofrequencia-api:ci
           esperar 8081
 
       # Só 001 e o script consolidado (até a 014) foram aplicados pelo psql:
