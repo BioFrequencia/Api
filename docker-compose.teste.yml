@@ -1,10 +1,13 @@
 # Testes de integração com Docker, iguais aos do CI (.github/workflows/
 # api.yml, job "docker"): banco PostgreSQL 17 descartável (some ao parar),
 # migrações aplicadas duas vezes, a imagem real da API (Apache +
-# .htaccess) e provedores falsos de WhatsApp e e-mail. Nenhum serviço
-# externo é chamado e nenhuma mensagem real é enviada.
+# .htaccess) e provedores falsos de WhatsApp, e-mail e Asaas. Nenhum
+# serviço externo é chamado e nenhuma mensagem real é enviada. A API sobe
+# duas vezes no mesmo banco: "api" com a cobrança desligada (como hoje) e
+# "api-cobranca" com COBRANCA_ATIVA=1 e 14 dias de teste (planos,
+# mensalidades e o bloqueio da escola sem plano).
 #
-#   docker compose -f docker-compose.teste.yml up -d --build --wait api provedores-falsos
+#   docker compose -f docker-compose.teste.yml up -d --build --wait api api-cobranca provedores-falsos
 #   docker compose -f docker-compose.teste.yml run --rm testes
 #   docker compose -f docker-compose.teste.yml down -v
 #
@@ -41,6 +44,12 @@ x-variaveis: &variaveis
   # Como no Render: o IP vem do X-Forwarded-For, e os testes simulam redes
   # diferentes por ele (limite do formulário de contato do site).
   CONFIAR_PROXY: "1"
+  # Asaas falso (cobrança). O "$$" vira "$": a chave do Asaas começa com "$aact_".
+  ASAAS_API_URL: http://provedores-falsos:8099/asaas/v3
+  ASAAS_API_KEY: $$aact_hmlg_000000000000_somente_teste
+  ASAAS_WEBHOOK_TOKEN: token-do-webhook-asaas-somente-teste-0001
+  ASAAS_CARTEIRA_SOCIO: 00000000-0000-4000-8000-000000000001
+  ASAAS_PERCENTUAL_SOCIO: "50"
 
 services:
   db:
@@ -86,6 +95,25 @@ services:
       timeout: 5s
       retries: 40
 
+  # A mesma API com a cobrança ligada, no mesmo banco (seção "Planos" dos testes).
+  api-cobranca:
+    build: .
+    image: biofrequencia-api:teste
+    depends_on:
+      migracoes: { condition: service_completed_successfully }
+      api: { condition: service_started }
+    environment:
+      <<: *variaveis
+      PORT: "8080"
+      COBRANCA_ATIVA: "1"
+      # Período de teste das escolas sem plano (os testes mudam a data das contas).
+      DIAS_DE_TESTE: "14"
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(str_contains((string) @file_get_contents('http://127.0.0.1:8080/health.php'), '\"sucesso\":true') ? 0 : 1);"]
+      interval: 2s
+      timeout: 5s
+      retries: 40
+
   provedores-falsos:
     build: .
     image: biofrequencia-api:teste
@@ -96,6 +124,8 @@ services:
     environment:
       WHATSAPP_LOG: /logs/whatsapp.log
       EMAIL_LOG: /logs/email.log
+      ASAAS_LOG: /logs/asaas.log
+      ASAAS_ESTADO: /logs/asaas-estado.json
     volumes:
       - ./tests:/tests:ro
       - logs:/logs
@@ -108,14 +138,18 @@ services:
       disable: true
     depends_on:
       api: { condition: service_healthy }
+      api-cobranca: { condition: service_healthy }
       provedores-falsos: { condition: service_started }
     environment:
       <<: *variaveis
       API_URL: http://api:8080
+      API_COBRANCA_URL: http://api-cobranca:8080
       BANCO_DE_TESTE: "1"
       APACHE: "1"
       WHATSAPP_LOG: /logs/whatsapp.log
       EMAIL_LOG: /logs/email.log
+      ASAAS_LOG: /logs/asaas.log
+      ASAAS_ESTADO: /logs/asaas-estado.json
     volumes:
       - ./tests:/tests:ro
       - logs:/logs

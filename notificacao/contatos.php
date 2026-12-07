@@ -46,12 +46,16 @@ foreach ($aluno['responsaveis'] as $id => $responsavel) {
         'sugeridos' => canaisDoResponsavel($responsavel),
     ];
 }
+// O canal próprio da escola ou, sem ele, o do sistema - se o plano liberar.
+$envio = envioDaEscola($conexao, $idEscola);
 enviarSucesso(
     $responsaveis === [] ? "Este aluno ainda não tem responsável cadastrado." : "Contatos carregados.",
     [
         'aluno' => ['id_aluno' => $aluno['id'], 'nome' => $aluno['nome'], 'turma' => $aluno['turma']],
         'responsaveis' => $responsaveis,
-        // O canal próprio da escola ou, sem ele, o do sistema.
-        'provedores' => provedoresConfigurados(['canais' => canaisParaEntrega($conexao, $idEscola)]),
+        'provedores' => provedoresConfigurados($envio),
+        // Plano Básico (cobrança ligada): sem envio automático, e o porquê.
+        'envio_automatico' => $envio['envio_automatico'],
+        'motivo_envio_manual' => $envio['motivo_envio_manual'],
     ]
 );

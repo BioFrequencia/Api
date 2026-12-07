@@ -39,6 +39,10 @@ require_once __DIR__ . '/../helpers/resumoPeriodico.php';
 require_once __DIR__ . '/../helpers/anoLetivo.php';
 require_once __DIR__ . '/../helpers/migracoes.php';
 require_once __DIR__ . '/../helpers/contatoComercial.php';
+require_once __DIR__ . '/../helpers/plano.php';
+require_once __DIR__ . '/../helpers/asaas.php';
+require_once __DIR__ . '/../helpers/assinatura.php';
+require_once __DIR__ . '/../helpers/acesso.php';
 
 $totalTestes = 0;
 $falhas = [];
@@ -1501,6 +1505,355 @@ afirmar('contato: o aviso à equipe traz o nome no assunto e os dados no texto',
 afirmar('contato: no HTML do aviso tudo é escapado e cada parágrafo vira um <p>', !str_contains($htmlContato, '<b>Lima</b>')
     && str_contains($htmlContato, '&lt;b&gt;') && str_contains($htmlContato, '<p>Segundo parágrafo.</p>'));
 afirmar('contato: nenhum preço ou plano no aviso', !preg_match('/R\$|plano|preço/iu', $textoContato . MENSAGEM_CONTATO_RECEBIDO));
+
+// ---------- planos e cobrança (migração 019) ----------
+putenv('COBRANCA_ATIVA');
+afirmar('cobrança: desligada sem a variável', cobrancaAtiva() === false);
+afirmar('cobrança: "1", "true", "SIM" e "on" ligam', valorLigado('1') && valorLigado('true') && valorLigado(' SIM ') && valorLigado('on'));
+afirmar('cobrança: "0", vazio e null não ligam', !valorLigado('0') && !valorLigado('') && !valorLigado(null) && !valorLigado(false));
+afirmar('planos: Básico R$ 300/mês ou R$ 3.000/ano sem envio automático nem desktop; Pro R$ 450/mês ou R$ 4.500/ano com os dois',
+    precoDoPlano('basico', 'mensal') === 300.0 && precoDoPlano('basico', 'anual') === 3000.0
+    && precoDoPlano('pro', 'mensal') === 450.0 && precoDoPlano('pro', 'anual') === 4500.0
+    && PLANOS['basico']['recursos'] === ['envio_automatico' => false, 'software_desktop' => false]
+    && PLANOS['pro']['recursos'] === ['envio_automatico' => true, 'software_desktop' => true]);
+afirmar('planos: limite de contas na equipe, Básico 5 e Pro 15', limiteDeContasDoPlano('basico') === 5 && limiteDeContasDoPlano('pro') === 15);
+afirmar('limite de contas: abaixo do limite libera; no limite (ou acima, depois de voltar ao Básico) recusa com limite e em uso',
+    limiteDeContasAtingido('basico', 4) === null && limiteDeContasAtingido('pro', 14) === null
+    && limiteDeContasAtingido('basico', 5) === ['codigo' => 'limite_de_contas', 'limite' => 5, 'em_uso' => 5, 'plano_efetivo' => 'basico']
+    && limiteDeContasAtingido('basico', 9)['em_uso'] === 9 && limiteDeContasAtingido('pro', 15)['limite'] === 15);
+afirmar('limite de contas: a mensagem do Básico aponta o Pro; a do Pro, desativar uma conta; nenhuma desativa ninguém',
+    str_contains(mensagemDoLimiteDeContas(limiteDeContasAtingido('basico', 5)), 'até 5 contas')
+    && str_contains(mensagemDoLimiteDeContas(limiteDeContasAtingido('basico', 5)), 'Escola › Plano')
+    && !str_contains(mensagemDoLimiteDeContas(limiteDeContasAtingido('pro', 15)), 'mude para o Pro')
+    && str_contains(mensagemDoLimiteDeContas(limiteDeContasAtingido('pro', 15)), 'Nenhuma conta foi desativada'));
+afirmar('anoSeguinte/periodoSeguinte: o ciclo anual cobre um ano (29/02 -> 28/02); o mensal, um mês',
+    anoSeguinte('2027-03-13') === '2028-03-13' && anoSeguinte('2028-02-29') === '2029-02-28'
+    && periodoSeguinte('2027-03-13', 'anual') === '2028-03-13' && periodoSeguinte('2027-03-13', 'mensal') === '2027-04-13');
+afirmar('desktop: o cabeçalho X-BioFrequencia-Cliente: desktop identifica o software', requisicaoDoDesktop(['HTTP_X_BIOFREQUENCIA_CLIENTE' => 'desktop'])
+    && requisicaoDoDesktop(['HTTP_X_BIOFREQUENCIA_CLIENTE' => ' Desktop ']) && !requisicaoDoDesktop([]) && !requisicaoDoDesktop(['HTTP_X_BIOFREQUENCIA_CLIENTE' => 'site']));
+afirmar('precoBr: R$ 300,00 e R$ 1.234,50', precoBr(300.0) === 'R$ 300,00' && precoBr(1234.5) === 'R$ 1.234,50');
+afirmar('mesSeguinte: mesmo dia do mês seguinte, sem pular fevereiro', mesSeguinte('2026-12-15') === '2027-01-15'
+    && mesSeguinte('2027-01-31') === '2027-02-28' && mesSeguinte('2028-01-31') === '2028-02-29' && mesSeguinte('2027-03-31') === '2027-04-30');
+afirmar('planoPeloValor: a partir do preço do Pro no ciclo é Pro', planoPeloValor(450.0) === 'pro' && planoPeloValor(520.0) === 'pro'
+    && planoPeloValor(300.0) === 'basico' && planoPeloValor(449.0) === 'basico'
+    && planoPeloValor(4500.0, 'anual') === 'pro' && planoPeloValor(3000.0, 'anual') === 'basico' && planoPeloValor(450.0, 'anual') === 'basico');
+$planosTela = array_column(planosParaTela(), null, 'plano');
+afirmar('planos para a tela: os dois, com os preços mensal e anual, os textos, o limite de contas e a IA em breve no Pro',
+    array_column(planosParaTela(), 'preco_texto', 'plano') === ['basico' => 'R$ 300,00/mês', 'pro' => 'R$ 450,00/mês']
+    && $planosTela['pro']['preco_anual'] === 4500.0 && $planosTela['basico']['preco_anual_texto'] === 'R$ 3.000,00/ano'
+    && $planosTela['basico']['limite_contas'] === 5 && $planosTela['pro']['limite_contas'] === 15
+    && in_array('Assistente com IA (em breve)', $planosTela['pro']['textos'], true) && $planosTela['pro']['recursos']['software_desktop'] === true);
+
+$hojePlano = '2027-03-10';
+$direitos = fn(?array $a, bool $cobranca = true) => direitosDaEscola($a, $cobranca, $hojePlano);
+$assinaturaTeste = fn(array $campos) => $campos + ['plano' => 'pro', 'plano_pendente' => null, 'situacao' => 'ativa', 'pago_ate' => null];
+$efetivo = fn(?array $a, bool $cobranca = true) => $direitos($a, $cobranca)['plano_efetivo'];
+afirmar('direitos: cobrança desligada = tudo liberado, como antes (mesmo sem assinatura)', $direitos(null, false) === [
+    'plano_efetivo' => 'pro', 'recursos' => ['envio_automatico' => true, 'software_desktop' => true], 'em_carencia' => false, 'carencia_ate' => null, 'motivo_envio_manual' => null]);
+afirmar('direitos: cobrança desligada ignora atraso e cancelamento', $efetivo($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2026-01-01']), false) === 'pro'
+    && $efetivo($assinaturaTeste(['situacao' => 'cancelada']), false) === 'pro');
+afirmar('direitos: cobrança ligada e sem assinatura = Básico, "plano Básico: envio manual"', $direitos(null)['plano_efetivo'] === 'basico'
+    && $direitos(null)['recursos']['envio_automatico'] === false
+    && $direitos(null)['motivo_envio_manual'] === ['codigo' => 'plano_basico', 'texto' => 'Plano Básico: envio manual.']);
+afirmar('direitos: Pro aguardando o primeiro pagamento ainda é Básico', $efetivo($assinaturaTeste(['situacao' => 'aguardando_pagamento'])) === 'basico');
+afirmar('direitos: cortesia é Pro sem cobrança (qualquer plano gravado)', $efetivo($assinaturaTeste(['situacao' => 'cortesia', 'plano' => 'basico'])) === 'pro');
+afirmar('direitos: Básico pago continua Básico', $efetivo($assinaturaTeste(['plano' => 'basico', 'pago_ate' => '2027-04-01'])) === 'basico');
+afirmar('direitos: Pro pago até o futuro ou até hoje = Pro, sem carência', $direitos($assinaturaTeste(['pago_ate' => '2027-04-01']))['em_carencia'] === false
+    && $efetivo($assinaturaTeste(['pago_ate' => '2027-04-01'])) === 'pro' && $efetivo($assinaturaTeste(['pago_ate' => $hojePlano])) === 'pro');
+$emCarencia = $direitos($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-03-05']));
+afirmar('direitos: em atraso há 5 dias = Pro na carência (até 7 dias)', $emCarencia['plano_efetivo'] === 'pro' && $emCarencia['em_carencia'] === true
+    && $emCarencia['carencia_ate'] === '2027-03-12' && $emCarencia['motivo_envio_manual'] === null && CARENCIA_DIAS === 7);
+afirmar('direitos: o último dia da carência ainda é Pro', $efetivo($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-03-03'])) === 'pro');
+$vencida = $direitos($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-03-02']));
+afirmar('direitos: passou da carência = Básico, com o motivo do atraso', $vencida['plano_efetivo'] === 'basico'
+    && ($vencida['motivo_envio_manual']['codigo'] ?? '') === 'pagamento_em_atraso' && $vencida['recursos']['envio_automatico'] === false);
+afirmar('direitos: "ativa" com o período pago vencido há mais que a carência (aviso de atraso perdido) = Básico',
+    $efetivo($assinaturaTeste(['pago_ate' => '2027-02-01'])) === 'basico');
+afirmar('direitos: em atraso sem nunca ter pago não tem carência', $efetivo($assinaturaTeste(['situacao' => 'em_atraso'])) === 'basico');
+afirmar('direitos: "ativa" marcada à mão sem data = Pro', $efetivo($assinaturaTeste([])) === 'pro');
+afirmar('direitos: Pro cancelado vale até o fim do período pago, sem carência', $efetivo($assinaturaTeste(['situacao' => 'cancelada', 'pago_ate' => '2027-03-20'])) === 'pro'
+    && $efetivo($assinaturaTeste(['situacao' => 'cancelada', 'pago_ate' => '2027-03-09'])) === 'basico');
+afirmar('direitos: troca do Pro para o Básico vale no fim do período pago', $efetivo($assinaturaTeste(['plano_pendente' => 'basico', 'pago_ate' => '2027-03-20'])) === 'pro'
+    && $direitos($assinaturaTeste(['plano_pendente' => 'basico', 'pago_ate' => '2027-03-09']))['motivo_envio_manual']['codigo'] === 'plano_basico');
+afirmar('direitos: troca do Básico para o Pro só depois de pagar', $efetivo($assinaturaTeste(['plano' => 'basico', 'plano_pendente' => 'pro', 'pago_ate' => '2027-04-01'])) === 'basico');
+$resumoSemPagador = resumoDaAssinatura($assinaturaTeste(['pagador_nome' => 'APM', 'pagador_cpf_cnpj' => '11222333000181', 'pagador_email' => 'apm@escola.test']), true, $hojePlano);
+$resumoComPagador = resumoDaAssinatura($assinaturaTeste(['pagador_nome' => 'APM', 'pagador_cpf_cnpj' => '11222333000181', 'pagador_email' => 'apm@escola.test']), true, $hojePlano, true);
+afirmar('resumo: quem paga só vai para a gestão; o documento sai formatado', !array_key_exists('pagador', $resumoSemPagador)
+    && ($resumoComPagador['pagador']['cpf_cnpj'] ?? '') === '11.222.333/0001-81' && documentoMascarado('52998224725') === '***.982.247-**');
+afirmar('resumo: sem assinatura', resumoDaAssinatura(null, true, $hojePlano)['situacao'] === 'sem_assinatura'
+    && resumoDaAssinatura(null, true, $hojePlano)['plano'] === null && resumoDaAssinatura(null, false, $hojePlano)['cobranca_ativa'] === false);
+
+// Acesso: os dois planos são pagos; sem plano em dia (nem teste), a escola fica bloqueada.
+$acesso = fn(?array $a, bool $cobranca = true, ?string $inicio = null, int $dias = 0) => acessoDaEscola($a, $cobranca, $hojePlano, $inicio, $dias);
+$liberado = fn(?array $a, ?string $inicio = null, int $dias = 0) => $acesso($a, true, $inicio, $dias)['acesso'] === 'liberado';
+$motivoAcesso = fn(?array $a, ?string $inicio = null, int $dias = 0) => $acesso($a, true, $inicio, $dias)['motivo_acesso'];
+afirmar('acesso: cobrança desligada = liberado, como antes (mesmo sem assinatura ou cancelada)', $acesso(null, false) === [
+    'acesso' => 'liberado', 'motivo_acesso' => 'cobranca_desligada', 'acesso_ate' => null, 'em_teste' => false, 'teste_ate' => null,
+    'dias_restantes_teste' => null, 'acesso_em_carencia' => false]
+    && $acesso($assinaturaTeste(['situacao' => 'cancelada']), false)['acesso'] === 'liberado');
+afirmar('acesso: sem assinatura e sem teste = bloqueado (sem_assinatura)', !$liberado(null) && $motivoAcesso(null) === 'sem_assinatura'
+    && $acesso(null)['acesso_ate'] === null);
+afirmar('acesso: a linha "sem_assinatura" (assinar que falhou no Asaas) é como não ter assinatura',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'sem_assinatura', 'plano' => 'basico'])) === 'sem_assinatura');
+afirmar('acesso: cortesia = liberado sem data', $acesso($assinaturaTeste(['situacao' => 'cortesia']))['motivo_acesso'] === 'cortesia'
+    && $acesso($assinaturaTeste(['situacao' => 'cortesia']))['acesso_ate'] === null);
+afirmar('acesso: Básico pago = liberado (o Básico também é pago e também libera o sistema)',
+    $liberado($assinaturaTeste(['plano' => 'basico', 'pago_ate' => '2027-04-01'])) && $motivoAcesso($assinaturaTeste(['plano' => 'basico', 'pago_ate' => '2027-04-01'])) === 'em_dia'
+    && $acesso($assinaturaTeste(['plano' => 'basico', 'pago_ate' => '2027-04-01']))['acesso_ate'] === '2027-04-08');
+afirmar('acesso: "ativa" marcada à mão sem data = liberado', $motivoAcesso($assinaturaTeste([])) === 'em_dia');
+afirmar('acesso: ativa com o período pago vencido, dentro da carência = liberado em carência (aviso de atraso perdido)',
+    $acesso($assinaturaTeste(['pago_ate' => '2027-03-05']))['motivo_acesso'] === 'carencia' && $acesso($assinaturaTeste(['pago_ate' => '2027-03-05']))['acesso_em_carencia'] === true);
+afirmar('acesso: ativa vencida há mais que a carência = bloqueado (pagamento_em_atraso)', $motivoAcesso($assinaturaTeste(['pago_ate' => '2027-03-02'])) === 'pagamento_em_atraso');
+afirmar('acesso: primeira mensalidade aguardando, antes do vencimento = liberado até o vencimento + 7',
+    $acesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-12']))['motivo_acesso'] === 'aguardando_pagamento'
+    && $acesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-12']))['acesso_ate'] === '2027-03-19'
+    && $acesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-12']))['acesso_em_carencia'] === false);
+afirmar('acesso: primeira mensalidade vencida: liberado até o último dia da carência, bloqueado no dia seguinte',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-03'])) === 'carencia'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-02'])) === 'pagamento_em_atraso');
+afirmar('acesso: aguardando sem vencimento (cobrança removida no Asaas) = bloqueado', !$liberado($assinaturaTeste(['situacao' => 'aguardando_pagamento'])));
+afirmar('acesso: em atraso, o último dia da carência ainda libera; o seguinte bloqueia',
+    $liberado($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-03-03']))
+    && $acesso($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-03-03']))['acesso_ate'] === '2027-03-10'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-03-02'])) === 'pagamento_em_atraso');
+afirmar('acesso: primeira mensalidade em atraso (nunca pagou) conta a carência do vencimento',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'em_atraso', 'em_atraso_desde' => '2027-03-05'])) === 'carencia'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'em_atraso', 'vencimento' => '2027-03-01'])) === 'pagamento_em_atraso'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'em_atraso'])) === 'pagamento_em_atraso');
+afirmar('acesso: cancelada vale até o fim do período pago, sem carência',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'cancelada', 'pago_ate' => '2027-03-10'])) === 'cancelada_ate_fim_do_periodo'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'cancelada', 'pago_ate' => '2027-03-09'])) === 'assinatura_cancelada'
+    && $motivoAcesso($assinaturaTeste(['situacao' => 'cancelada'])) === 'assinatura_cancelada');
+$emTeste = $acesso(null, true, '2027-03-01', 14);
+afirmar('teste: 14 dias a partir da primeira conta (01/03 a 14/03), faltam 5 com hoje 10/03', $emTeste['acesso'] === 'liberado'
+    && $emTeste['motivo_acesso'] === 'periodo_de_teste' && $emTeste['em_teste'] === true && $emTeste['teste_ate'] === '2027-03-14'
+    && $emTeste['dias_restantes_teste'] === 5 && $emTeste['acesso_ate'] === '2027-03-14');
+afirmar('teste: o último dia ainda libera (1 dia restante); o seguinte é "teste_encerrado"', $acesso(null, true, '2027-02-25', 14)['dias_restantes_teste'] === 1
+    && $motivoAcesso(null, '2027-02-24', 14) === 'teste_encerrado' && $acesso(null, true, '2027-02-24', 14)['em_teste'] === false
+    && $acesso(null, true, '2027-02-24', 14)['teste_ate'] === '2027-03-09' && $acesso(null, true, '2027-02-24', 14)['dias_restantes_teste'] === null);
+afirmar('teste: DIAS_DE_TESTE 0 (padrão) = sem teste', $motivoAcesso(null, '2027-03-09', 0) === 'sem_assinatura');
+afirmar('teste: escola sem conta (sem início) não tem teste', $motivoAcesso(null, null, 30) === 'sem_assinatura');
+afirmar('teste: assinar durante o teste não o encurta (aguardando dentro do teste continua liberado)',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-02-20']), '2027-03-01', 14) === 'periodo_de_teste');
+afirmar('teste: pago em dia prevalece sobre o teste, que continua informado', $motivoAcesso($assinaturaTeste(['pago_ate' => '2027-04-01']), '2027-03-01', 14) === 'em_dia'
+    && $acesso($assinaturaTeste(['pago_ate' => '2027-04-01']), true, '2027-03-01', 14)['dias_restantes_teste'] === 5);
+afirmar('teste: acabou o teste com a mensalidade sem pagar = pagamento_em_atraso (não "teste_encerrado")',
+    $motivoAcesso($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-02-01']), '2027-01-01', 14) === 'pagamento_em_atraso');
+afirmar('DIAS_DE_TESTE: número de dias; vazio, negativo ou texto = 0; teto de 365', diasDeTesteDoValor('14') === 14
+    && diasDeTesteDoValor(' 30 ') === 30 && diasDeTesteDoValor('') === 0 && diasDeTesteDoValor(false) === 0 && diasDeTesteDoValor('-5') === 0
+    && diasDeTesteDoValor('dez') === 0 && diasDeTesteDoValor('9999') === 365);
+
+// Bloqueada nunca manda sozinha: o Pro (envio automático) só existe com o acesso liberado.
+$situacoesAcesso = [];
+foreach (['basico', 'pro'] as $planoGravado) {
+    foreach (SITUACOES_ASSINATURA as $situacaoGravada) {
+        foreach ([null, '2027-02-01', '2027-03-05', '2027-03-10', '2027-04-01'] as $pagoGravado) {
+            foreach ([null, '2027-02-20', '2027-03-08'] as $vencimentoGravado) {
+                $linhaGravada = ['plano' => $planoGravado, 'plano_pendente' => null, 'situacao' => $situacaoGravada, 'pago_ate' => $pagoGravado,
+                    'vencimento' => $vencimentoGravado, 'em_atraso_desde' => $vencimentoGravado];
+                if (acessoDaEscola($linhaGravada, true, $hojePlano)['acesso'] === 'bloqueado'
+                    && direitosDaEscola($linhaGravada, true, $hojePlano)['recursos']['envio_automatico']) {
+                    $situacoesAcesso[] = "$planoGravado/$situacaoGravada/$pagoGravado/$vencimentoGravado";
+                }
+            }
+        }
+    }
+}
+afirmar('acesso: nenhuma combinação bloqueada tem envio automático', $situacoesAcesso === []);
+
+$resumoBloqueado = resumoDaAssinatura($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-02-01']), true, $hojePlano, false, [null, 0], true);
+afirmar('resumo: traz o acesso, o motivo e a mensagem (sem o campo interno de carência)', $resumoBloqueado['acesso'] === 'bloqueado'
+    && $resumoBloqueado['motivo_acesso'] === 'pagamento_em_atraso' && str_contains((string) $resumoBloqueado['mensagem_acesso'], 'Escola › Plano')
+    && !array_key_exists('acesso_em_carencia', $resumoBloqueado) && $resumoBloqueado['plano_efetivo'] === 'basico');
+$resumoCarenciaBasico = resumoDaAssinatura($assinaturaTeste(['plano' => 'basico', 'situacao' => 'em_atraso', 'pago_ate' => '2027-03-05']), true, $hojePlano);
+afirmar('resumo: Básico em atraso na carência mostra a carência do acesso', $resumoCarenciaBasico['em_carencia'] === true
+    && $resumoCarenciaBasico['carencia_ate'] === '2027-03-12' && $resumoCarenciaBasico['plano_efetivo'] === 'basico');
+$resumoTeste = resumoDaAssinatura(null, true, $hojePlano, false, ['2027-03-01', 14]);
+afirmar('resumo: no teste, os dias restantes', $resumoTeste['acesso'] === 'liberado' && $resumoTeste['dias_restantes_teste'] === 5
+    && $resumoTeste['plano_efetivo'] === 'basico' && str_contains((string) $resumoTeste['mensagem_acesso'], 'faltam 5 dias'));
+
+afirmar('mensagem de acesso: bloqueado, a gestão recebe o caminho do pagamento', mensagemDoAcesso($acesso(null), true)
+    === 'O acesso da escola ao BioFrequência está bloqueado porque a escola ainda não escolheu um plano. Para liberar, escolha um plano e faça o pagamento em Escola › Plano, no site. Nenhum dado foi apagado.');
+afirmar('mensagem de acesso: bloqueado, o resto da equipe é mandado à gestão', mensagemDoAcesso($acesso($assinaturaTeste(['situacao' => 'cancelada'])), false)
+    === 'O acesso da escola ao BioFrequência está bloqueado porque a assinatura foi cancelada. Peça à gestão da escola para regularizar o plano. Nenhum dado foi apagado.');
+afirmar('mensagem de acesso: carência com a data; em dia e cortesia sem mensagem',
+    mensagemDoAcesso($acesso($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2027-03-05'])), true) === 'A mensalidade está em atraso. O acesso continua até 12/03/2027. Pague em Escola › Plano para não perder o acesso.'
+    && mensagemDoAcesso($acesso($assinaturaTeste(['pago_ate' => '2027-04-01'])), true) === null && mensagemDoAcesso($acesso(null, false), true) === null);
+afirmar('mensagem de acesso: último dia do teste', mensagemDoAcesso($acesso(null, true, '2027-02-25', 14), false) === 'Período de teste: hoje é o último dia.');
+afirmar('mensagem de acesso: primeira mensalidade só para a gestão', mensagemDoAcesso($acesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-12'])), false) === null
+    && str_contains((string) mensagemDoAcesso($acesso($assinaturaTeste(['situacao' => 'aguardando_pagamento', 'vencimento' => '2027-03-12'])), true), '19/03/2027'));
+
+// Onde o bloqueio vale (helpers/acesso.php): lista fechada, por arquivo.
+afirmar('bloqueio: login, conta, plano/pagamento e suporte continuam abertos', endpointLiberadoSemAssinatura('conta/perfil.php')
+    && endpointLiberadoSemAssinatura('conta/sair.php') && endpointLiberadoSemAssinatura('conta/renovarSessao.php')
+    && endpointLiberadoSemAssinatura('conta/alterarSenha.php') && endpointLiberadoSemAssinatura('assinatura/situacao.php')
+    && endpointLiberadoSemAssinatura('assinatura/assinar.php') && endpointLiberadoSemAssinatura('suporte/abrirChamado.php')
+    && endpointLiberadoSemAssinatura('admin/escolas.php'));
+afirmar('bloqueio: dados da escola, biometria e endpoints desconhecidos bloqueiam (padrão: bloqueado)', !endpointLiberadoSemAssinatura('user/dashboard.php')
+    && !endpointLiberadoSemAssinatura('notificacao/enviar.php') && !endpointLiberadoSemAssinatura('biometria/identificarFacial.php')
+    && !endpointLiberadoSemAssinatura('presenca/registrar.php') && !endpointLiberadoSemAssinatura('escola/canais.php')
+    && !endpointLiberadoSemAssinatura('conta/novoEndpoint.php') && !endpointLiberadoSemAssinatura('assinatura/../user/dashboard.php')
+    && !endpointLiberadoSemAssinatura('') && !endpointLiberadoSemAssinatura(null));
+afirmar('bloqueio: o caminho do endpoint vem do arquivo, relativo à raiz da API', caminhoDentroDaRaiz('/var/www/html/conta/perfil.php', '/var/www/html') === 'conta/perfil.php'
+    && caminhoDentroDaRaiz('C:\\api\\conta\\perfil.php', 'C:\\api\\') === 'conta/perfil.php'
+    && caminhoDentroDaRaiz('/var/www/html2/conta/perfil.php', '/var/www/html') === null && caminhoDentroDaRaiz('', '/var/www/html') === null);
+// Todo endpoint com dados passa por autenticar() (e pelo bloqueio); os sem login são só estes.
+$raizApi = realpath(__DIR__ . '/..');
+$semLogin = [];
+$arquivosApi = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($raizApi, FilesystemIterator::SKIP_DOTS));
+foreach ($arquivosApi as $arquivoApi) {
+    $caminhoApi = caminhoDentroDaRaiz($arquivoApi->getPathname(), $raizApi);
+    if ($arquivoApi->getExtension() !== 'php' || $caminhoApi === null
+        || preg_match('#^(vendor|helpers|tests|config|database|Authentication|\.)#', $caminhoApi)) {
+        continue;
+    }
+    if (!preg_match('/^\s*(\$\w+\s*=\s*)?(\(int\)\s*)?autenticar\(\)\s*;/m', (string) file_get_contents($arquivoApi->getPathname()))) {
+        $semLogin[] = $caminhoApi;
+    }
+}
+sort($semLogin);
+afirmar('bloqueio: os únicos endpoints sem autenticar() são os públicos, o do agendador e os do celular do aluno (que tem o próprio bloqueio)', $semLogin === [
+    'conta/confirmarEmail.php', 'conta/esqueciSenha.php', 'conta/redefinirSenha.php', 'conta/reenviarConfirmacao.php',
+    'digital/checkinBiometrico.php', 'erro.php', 'escola/buscar.php', 'health.php', 'notificacao/resumoPeriodico.php',
+    'ocorrencia/enviarOcorrencia.php', 'pagamento/webhook.php', 'publico/contato.php', 'user/addCoord.php', 'user/marcarFalta.php',
+    'user/selectCoord.php', 'user/verificarEmail.php',
+]);
+afirmar('bloqueio: todo endpoint da lista aberta existe (sem erro de digitação)',
+    array_filter(ENDPOINTS_LIBERADOS_SEM_ASSINATURA, fn($e) => !is_file($raizApi . '/' . $e)) === []);
+afirmar('bloqueio: o 403 traz o código fixo e se a conta pode resolver', dadosDeAssinaturaNecessaria($acesso(null), true) === [
+    'codigo' => 'assinatura_necessaria', 'acesso' => 'bloqueado', 'motivo_acesso' => 'sem_assinatura', 'pode_gerenciar' => true]);
+
+// O portão do envio automático (entregarMensagem): nada vai ao provedor.
+$respTeste = ['telefone_responsavel' => '(11) 99999-0001', 'email_responsavel' => 'resp@exemplo.test'];
+$canalProprio = ['whatsapp' => ['credencial' => null, 'remetente' => '5511333300001'], 'email' => ['credencial' => null, 'remetente' => 'sec@escola.test']];
+afirmar('plano Básico: sem envio automático, nem com canal próprio', provedoresConfigurados(['envio_automatico' => false, 'canais' => $canalProprio]) === ['whatsapp' => false, 'email' => false]);
+afirmar('plano Básico: WhatsApp vira o link wa.me, mesmo com canal próprio', entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Olá, tudo bem?', null,
+    ['envio_automatico' => false, 'canais' => $canalProprio]) === [ENVIO_SEM_PROVEDOR, 'https://wa.me/5511999990001?text=Ol%C3%A1%2C%20tudo%20bem%3F', null, null]);
+afirmar('plano Básico: e-mail fica pendente com o texto (sem remetente)', entregarMensagem('email', $respTeste, 'Aviso', 'Olá.', null,
+    ['envio_automatico' => false, 'canais' => $canalProprio]) === [ENVIO_SEM_PROVEDOR, 'Olá.', null, null]);
+afirmar('plano Básico: sem contato continua erro', entregaManual('email', ['email_responsavel' => ''], 'Olá.')[0] === ENVIO_FALHOU
+    && entregaManual('whatsapp', ['telefone_responsavel' => '123'], 'Olá.')[0] === ENVIO_FALHOU);
+putenv('COBRANCA_ATIVA=1');
+afirmar('cobrança ligada: sem saber a escola, o envio é manual', entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Oi', null, null)[0] === ENVIO_SEM_PROVEDOR);
+afirmar('cobrança ligada: a escola que diz ter envio automático, sem como conferir o plano no banco, fica no envio manual',
+    entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Oi', null, ['envio_automatico' => true, 'canais' => $canalProprio])[0] === ENVIO_SEM_PROVEDOR
+    && envioAutomaticoNaEntrega(['id_escola' => 1, 'envio_automatico' => true]) === false && envioAutomaticoNaEntrega(['envio_automatico' => false]) === false);
+putenv('COBRANCA_ATIVA');
+afirmar('linkEmail: mailto com assunto e texto, quebras como %0D%0A',
+    linkEmail('resp@exemplo.test', 'Aviso da escola', "Linha 1\nLinha 2") === 'mailto:resp@exemplo.test?subject=Aviso%20da%20escola&body=Linha%201%0D%0ALinha%202');
+afirmar('link manual: e-mail pendente ou com erro ganha o mailto (assunto padrão sem assunto)',
+    linkManualDaNotificacao('email', 'pendente', 'Oi', null, 'resp@exemplo.test', null) === 'mailto:resp@exemplo.test?subject=Aviso%20da%20escola&body=Oi'
+    && str_starts_with((string) linkManualDaNotificacao('email', 'erro', 'Oi', null, 'resp@exemplo.test', 'Assunto'), 'mailto:'));
+afirmar('link manual: enviada ou sem contato não tem link', linkManualDaNotificacao('email', 'enviada', 'Oi', null, 'resp@exemplo.test', 'A') === null
+    && linkManualDaNotificacao('email', 'pendente', 'Oi', null, '', 'A') === null && linkManualDaNotificacao('whatsapp', 'pendente', 'Oi', null, null, null) === null);
+afirmar('link manual: WhatsApp gravado como link fica igual; texto com telefone vira wa.me',
+    linkManualDaNotificacao('whatsapp', 'pendente', 'https://wa.me/5511999990001?text=Oi', null, null, null) === 'https://wa.me/5511999990001?text=Oi'
+    && linkManualDaNotificacao('whatsapp', 'erro', 'Oi', '11999990001', null, null) === 'https://wa.me/5511999990001?text=Oi');
+
+// Asaas: o corpo dos pedidos.
+$corpoAssinatura = corpoDaAssinaturaAsaas('cus_1', 'pro', '2027-03-13', 7, 'carteira-do-socio', 50.0, 'https://site.test/');
+afirmar('Asaas: assinatura mensal, forma de pagamento escolhida pela escola, valor do plano', $corpoAssinatura['billingType'] === 'UNDEFINED'
+    && $corpoAssinatura['cycle'] === 'MONTHLY' && $corpoAssinatura['value'] === 450.0 && $corpoAssinatura['nextDueDate'] === '2027-03-13'
+    && $corpoAssinatura['externalReference'] === 'escola:7' && $corpoAssinatura['customer'] === 'cus_1');
+afirmar('Asaas: toda assinatura leva o split do sócio (50%)', count($corpoAssinatura['split']) === 1
+    && $corpoAssinatura['split'][0]['walletId'] === 'carteira-do-socio' && $corpoAssinatura['split'][0]['percentualValue'] === 50.0
+    && $corpoAssinatura['callback']['successUrl'] === 'https://site.test/escola?aba=plano');
+$corpoAnual = corpoDaAssinaturaAsaas('cus_1', 'basico', '2027-03-13', 7, 'carteira-do-socio', 50.0, 'https://site.test/', 'anual');
+afirmar('Asaas: assinatura anual: YEARLY, o preço anual e o mesmo split do sócio', $corpoAnual['cycle'] === 'YEARLY' && $corpoAnual['value'] === 3000.0
+    && $corpoAnual['split'] === $corpoAssinatura['split'] && str_contains($corpoAnual['description'], 'anuidade'));
+afirmar('Asaas: troca de plano na anual manda o preço anual, sem split', corpoDaTrocaDePlanoAsaas('pro', 'anual')['value'] === 4500.0
+    && !array_key_exists('split', corpoDaTrocaDePlanoAsaas('pro', 'anual')));
+$corpoTroca = corpoDaTrocaDePlanoAsaas('basico');
+afirmar('Asaas: troca de plano sem o campo split (split vazio desligaria o repasse) e atualizando as cobranças em aberto',
+    !array_key_exists('split', $corpoTroca) && $corpoTroca['value'] === 300.0 && $corpoTroca['updatePendingPayments'] === true);
+afirmar('Asaas: o "$" da chave volta quando some no .env', chaveAsaasNormalizada('aact_hmlg_abc') === '$aact_hmlg_abc'
+    && chaveAsaasNormalizada(' $aact_prod_abc ') === '$aact_prod_abc' && chaveAsaasNormalizada('') === null && chaveAsaasNormalizada(null) === null);
+afirmar('Asaas: percentual do sócio (padrão 50; vírgula aceita; fora de 0-100 recusado)', percentualDoSocio(null) === 50.0 && percentualDoSocio('50') === 50.0
+    && percentualDoSocio('33,5') === 33.5 && percentualDoSocio('0') === null && percentualDoSocio('101') === null && percentualDoSocio('abc') === null);
+afirmar('Asaas: a recusa vem em português, com a explicação do Asaas',
+    motivoDaFalhaAsaas(400, '{"errors":[{"code":"invalid_cpfCnpj","description":"O CPF/CNPJ informado é inválido."}]}') === 'O Asaas recusou: O CPF/CNPJ informado é inválido.'
+    && str_contains(motivoDaFalhaAsaas(0, null), 'não respondeu') && str_contains(motivoDaFalhaAsaas(401, '{}'), 'chave'));
+afirmar('Asaas: 400 vira 422 (dado recusado); o resto 502', respostaDaFalhaAsaas(400) === [422, 'asaas_recusou'] && respostaDaFalhaAsaas(503) === [502, 'asaas_indisponivel']);
+afirmar('Asaas: a referência da escola', referenciaDaEscola(12) === 'escola:12' && escolaDaReferencia('escola:12') === 12
+    && escolaDaReferencia('escola:x') === null && escolaDaReferencia(null) === null);
+afirmar('Asaas: a cobrança em aberto mais antiga', (cobrancaMaisAntiga([['id' => 'b', 'dueDate' => '2027-04-10'], ['id' => 'a', 'dueDate' => '2027-03-10', 'invoiceUrl' => 'u']])['id'] ?? '') === 'a'
+    && cobrancaMaisAntiga([]) === null);
+afirmar('CNPJ: dígitos verificadores', cnpjValido('11.222.333/0001-81') && !cnpjValido('11.222.333/0001-82') && !cnpjValido('00000000000000') && !cnpjValido('123'));
+[$pedidoOk] = lerPedidoDeAssinatura(['plano' => 'pro', 'cpf_cnpj' => '11.222.333/0001-81', 'nome' => '  APM da  E.E. Teste ', 'email' => 'APM@Escola.test']);
+afirmar('pedido de assinatura: CNPJ só com dígitos, nome e e-mail arrumados', $pedidoOk === ['plano' => 'pro', 'ciclo' => 'mensal', 'cpf_cnpj' => '11222333000181', 'nome' => 'APM da E.E. Teste', 'email' => 'apm@escola.test']);
+afirmar('pedido de assinatura: ciclo anual aceito; outro ciclo recusado no campo "ciclo"',
+    lerPedidoDeAssinatura(['ciclo' => 'anual'] + ['plano' => 'pro', 'cpf_cnpj' => '11222333000181', 'nome' => 'APM', 'email' => 'a@x.test'])[0]['ciclo'] === 'anual'
+    && lerPedidoDeAssinatura(['plano' => 'pro', 'ciclo' => 'semanal'])[2] === 'ciclo');
+afirmar('pedido de assinatura: CPF válido também serve', lerPedidoDeAssinatura(['plano' => 'basico', 'cpf_cnpj' => '529.982.247-25', 'nome' => 'Fulana', 'email' => 'f@x.test'])[0] !== null);
+afirmar('pedido de assinatura: plano, documento, nome e e-mail conferidos (com o campo do erro)',
+    lerPedidoDeAssinatura(['plano' => 'ouro'])[2] === 'plano'
+    && lerPedidoDeAssinatura(['plano' => 'pro', 'cpf_cnpj' => '11.222.333/0001-82'])[2] === 'cpf_cnpj'
+    && lerPedidoDeAssinatura(['plano' => 'pro', 'cpf_cnpj' => '11222333000181', 'nome' => 'A'])[2] === 'nome'
+    && lerPedidoDeAssinatura(['plano' => 'pro', 'cpf_cnpj' => '11222333000181', 'nome' => 'APM', 'email' => 'x'])[2] === 'email');
+
+// Avisos do Asaas (webhook): o que cada evento faz.
+afirmar('eventos: cada tipo com a sua ação', acaoDoEventoAsaas('PAYMENT_CREATED') === 'cobranca_aberta' && acaoDoEventoAsaas('PAYMENT_CONFIRMED') === 'pago'
+    && acaoDoEventoAsaas('PAYMENT_RECEIVED') === 'pago' && acaoDoEventoAsaas('PAYMENT_OVERDUE') === 'atrasado'
+    && acaoDoEventoAsaas('PAYMENT_REFUNDED') === 'estornado' && acaoDoEventoAsaas('PAYMENT_CHARGEBACK_REQUESTED') === 'estornado'
+    && acaoDoEventoAsaas('PAYMENT_PARTIALLY_REFUNDED') === 'estorno_parcial' && acaoDoEventoAsaas('SUBSCRIPTION_DELETED') === 'assinatura_encerrada'
+    && acaoDoEventoAsaas('SUBSCRIPTION_INACTIVATED') === 'assinatura_encerrada' && acaoDoEventoAsaas('SUBSCRIPTION_SPLIT_DISABLED') === 'alerta_split');
+afirmar('eventos: divergência de split (cobrança ou assinatura) alerta a equipe', acaoDoEventoAsaas('PAYMENT_SPLIT_DIVERGENCE_BLOCK') === 'alerta_split'
+    && acaoDoEventoAsaas('SUBSCRIPTION_SPLIT_DIVERGENCE_BLOCK') === 'alerta_split' && in_array('alerta_split', ACOES_QUE_ALERTAM, true));
+afirmar('eventos: os desconhecidos são ignorados', acaoDoEventoAsaas('PAYMENT_SPLIT_DONE') === 'ignorar' && acaoDoEventoAsaas('QUALQUER_COISA') === 'ignorar');
+$eventoPago = ['id' => 'evt_1', 'event' => 'PAYMENT_RECEIVED', 'payment' => ['id' => 'pay_1', 'subscription' => 'sub_1', 'dueDate' => '2027-03-13',
+    'value' => 500, 'invoiceUrl' => 'https://asaas.test/i/pay_1', 'status' => 'RECEIVED']];
+afirmar('eventos: a cobrança e a assinatura do aviso', cobrancaDoEvento($eventoPago) === ['id' => 'pay_1', 'assinatura' => 'sub_1', 'dueDate' => '2027-03-13',
+    'invoiceUrl' => 'https://asaas.test/i/pay_1', 'value' => 500.0, 'status' => 'RECEIVED']
+    && assinaturaAsaasDoEvento($eventoPago) === 'sub_1' && assinaturaAsaasDoEvento(['subscription' => ['id' => 'sub_9']]) === 'sub_9'
+    && cobrancaDoEvento(['payment' => ['id' => 'p', 'dueDate' => '13/03/2027']]) === ['id' => 'p']);
+$inicio = ['plano' => 'pro', 'plano_pendente' => null, 'situacao' => 'aguardando_pagamento', 'cobranca_atual_id' => null,
+    'link_pagamento' => null, 'vencimento' => null, 'pago_ate' => null, 'em_atraso_desde' => null];
+$criada = assinaturaDepoisDoEvento($inicio, 'cobranca_aberta', ['id' => 'pay_1', 'dueDate' => '2027-03-13', 'invoiceUrl' => 'https://asaas.test/i/pay_1', 'status' => 'PENDING']);
+afirmar('evento: cobrança criada guarda o link e o vencimento', $criada['cobranca_atual_id'] === 'pay_1' && $criada['link_pagamento'] === 'https://asaas.test/i/pay_1'
+    && $criada['vencimento'] === '2027-03-13' && $criada['situacao'] === 'aguardando_pagamento');
+afirmar('evento: a cobrança do mês seguinte não toma o lugar da que está em aberto',
+    assinaturaDepoisDoEvento($criada, 'cobranca_aberta', ['id' => 'pay_2', 'dueDate' => '2027-04-13', 'invoiceUrl' => 'x', 'status' => 'PENDING']) === $criada);
+afirmar('evento: atualização de cobrança já paga não vira link', assinaturaDepoisDoEvento($inicio, 'cobranca_aberta', ['id' => 'pay_1', 'dueDate' => '2027-03-13', 'status' => 'RECEIVED']) === $inicio);
+$paga = assinaturaDepoisDoEvento($criada, 'pago', cobrancaDoEvento($eventoPago));
+afirmar('evento: pagamento confirmado = ativa, pago até o mês seguinte, sem link', $paga['situacao'] === 'ativa' && $paga['pago_ate'] === '2027-04-13'
+    && $paga['cobranca_atual_id'] === null && $paga['link_pagamento'] === null && $paga['em_atraso_desde'] === null);
+afirmar('evento: com o pagamento, a escola vira Pro', direitosDaEscola($paga, true, '2027-03-14')['plano_efetivo'] === 'pro');
+afirmar('evento: o pagamento de uma cobrança antiga não encurta o período pago',
+    assinaturaDepoisDoEvento($paga, 'pago', ['id' => 'pay_0', 'dueDate' => '2027-02-13', 'value' => 500.0])['pago_ate'] === '2027-04-13');
+$atrasada = assinaturaDepoisDoEvento($paga, 'atrasado', ['id' => 'pay_2', 'dueDate' => '2027-04-13', 'invoiceUrl' => 'https://asaas.test/i/pay_2']);
+afirmar('evento: mensalidade vencida = em atraso, com o link dela', $atrasada['situacao'] === 'em_atraso' && $atrasada['em_atraso_desde'] === '2027-04-13'
+    && $atrasada['link_pagamento'] === 'https://asaas.test/i/pay_2' && $atrasada['pago_ate'] === '2027-04-13');
+afirmar('evento: em atraso, o Pro vale na carência e depois vira Básico', direitosDaEscola($atrasada, true, '2027-04-20')['plano_efetivo'] === 'pro'
+    && direitosDaEscola($atrasada, true, '2027-04-21')['plano_efetivo'] === 'basico');
+afirmar('evento: vencida antes do fim do período pago encurta o período', assinaturaDepoisDoEvento($paga, 'atrasado', ['id' => 'pay_x', 'dueDate' => '2027-03-20'])['pago_ate'] === '2027-03-20');
+$regularizada = assinaturaDepoisDoEvento($atrasada, 'pago', ['id' => 'pay_2', 'dueDate' => '2027-04-13', 'value' => 500.0]);
+afirmar('evento: pagar a atrasada volta a ativa', $regularizada['situacao'] === 'ativa' && $regularizada['em_atraso_desde'] === null
+    && $regularizada['pago_ate'] === '2027-05-13' && $regularizada['cobranca_atual_id'] === null);
+$estornada = assinaturaDepoisDoEvento($regularizada, 'estornado', ['id' => 'pay_2', 'dueDate' => '2027-04-13']);
+afirmar('evento: estorno tira o mês do período pago e deixa em atraso', $estornada['situacao'] === 'em_atraso' && $estornada['pago_ate'] === '2027-04-13');
+$encerrada = assinaturaDepoisDoEvento($criada, 'assinatura_encerrada', []);
+afirmar('evento: assinatura removida no Asaas = cancelada, sem link', $encerrada['situacao'] === 'cancelada' && $encerrada['link_pagamento'] === null);
+$cortesia = ['situacao' => 'cortesia'] + $inicio;
+afirmar('evento: nenhum aviso do Asaas tira a cortesia', assinaturaDepoisDoEvento($cortesia, 'atrasado', ['id' => 'p', 'dueDate' => '2027-03-01'])['situacao'] === 'cortesia'
+    && assinaturaDepoisDoEvento($cortesia, 'assinatura_encerrada', [])['situacao'] === 'cortesia'
+    && assinaturaDepoisDoEvento($cortesia, 'pago', ['id' => 'p', 'dueDate' => '2027-03-01', 'value' => 500.0])['situacao'] === 'cortesia');
+$querPro = ['plano' => 'basico', 'plano_pendente' => 'pro', 'situacao' => 'ativa', 'pago_ate' => '2027-03-13'] + $inicio;
+afirmar('evento: troca para o Pro só com o pagamento do valor do Pro',
+    assinaturaDepoisDoEvento($querPro, 'pago', ['id' => 'p', 'dueDate' => '2027-03-13', 'value' => 300.0])['plano'] === 'basico'
+    && assinaturaDepoisDoEvento($querPro, 'pago', ['id' => 'p', 'dueDate' => '2027-03-13', 'value' => 500.0])['plano'] === 'pro'
+    && assinaturaDepoisDoEvento($querPro, 'pago', ['id' => 'p', 'dueDate' => '2027-03-13', 'value' => 500.0])['plano_pendente'] === null);
+$anualPaga = assinaturaDepoisDoEvento(['ciclo' => 'anual'] + $inicio, 'pago', ['id' => 'p', 'dueDate' => '2027-03-13', 'value' => 4500.0]);
+afirmar('evento anual: o pagamento confirmado cobre um ano', $anualPaga['situacao'] === 'ativa' && $anualPaga['pago_ate'] === '2028-03-13');
+$anualQuerPro = ['ciclo' => 'anual', 'plano' => 'basico', 'plano_pendente' => 'pro', 'situacao' => 'ativa', 'pago_ate' => '2028-03-13'] + $inicio;
+afirmar('evento anual: a troca pendente só vale com a anuidade do plano novo (a renovação)',
+    assinaturaDepoisDoEvento($anualQuerPro, 'pago', ['id' => 'p', 'dueDate' => '2027-04-13', 'value' => 3000.0])['plano'] === 'basico'
+    && assinaturaDepoisDoEvento($anualQuerPro, 'pago', ['id' => 'p', 'dueDate' => '2028-03-13', 'value' => 4500.0])['plano'] === 'pro'
+    && assinaturaDepoisDoEvento($anualQuerPro, 'pago', ['id' => 'p', 'dueDate' => '2028-03-13', 'value' => 4500.0])['pago_ate'] === '2029-03-13'
+    && assinaturaDepoisDoEvento(['plano' => 'pro', 'plano_pendente' => 'basico'] + $anualQuerPro, 'pago', ['id' => 'p', 'dueDate' => '2028-03-13', 'value' => 3000.0])['plano'] === 'basico');
+[$assuntoAlerta, $textoAlerta] = alertaDoEventoAsaas(['id' => 'evt_9', 'event' => 'SUBSCRIPTION_SPLIT_DISABLED',
+    'subscription' => ['id' => 'sub_1', 'split' => [['disabledReason' => 'Carteira inválida']]]], 'alerta_split', 'E.E. Teste');
+afirmar('alerta do split: diz o evento, a escola e o motivo', str_contains($assuntoAlerta, 'SUBSCRIPTION_SPLIT_DISABLED') && str_contains($assuntoAlerta, 'E.E. Teste')
+    && str_contains($textoAlerta, 'Motivo: Carteira inválida') && str_contains($textoAlerta, 'Assinatura: sub_1') && str_contains($textoAlerta, 'desligou o split'));
 
 // ---------- migrações automáticas ----------
 $migracoesReais = migracoesDoDiretorio(__DIR__ . '/../database/migrations');

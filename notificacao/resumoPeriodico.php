@@ -12,7 +12,10 @@ require_once __DIR__ . '/../helpers/resumoPeriodico.php';
  * bater com AGENDADOR_CHAVE do servidor (16+ caracteres). Sem a variável,
  * responde 503 e não manda nada.
  *
- *   POST (corpo vazio)  -> { escolas, alunos, enviados, na_fila, falhas, repetidos, sem_contato }
+ *   POST (corpo vazio)  -> { escolas, alunos, enviados, na_fila, falhas, repetidos, sem_contato, escolas_sem_plano }
+ *
+ * escolas_sem_plano: com a cobrança ligada, as escolas do dia que ficaram
+ * de fora por não terem o plano Pro.
  *
  * O dia é sempre o de hoje no fuso da escola: quem tem a chave não
  * consegue mandar o resumo de outro período. Só nos testes (variável

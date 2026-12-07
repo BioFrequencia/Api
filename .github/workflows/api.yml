@@ -42,6 +42,17 @@ env:
   AGENDADOR_ACEITA_DATA: "1"
   # Como no Render: o IP do formulário de contato vem do X-Forwarded-For.
   CONFIAR_PROXY: "1"
+  # Asaas falso (cobrança): a chave começa com "$" como a do Asaas (aqui o
+  # "$" é literal). A segunda API (porta 8081) tem COBRANCA_ATIVA=1 e
+  # DIAS_DE_TESTE=14.
+  ASAAS_API_URL: http://127.0.0.1:8099/asaas/v3
+  ASAAS_API_KEY: $aact_hmlg_000000000000_somente_ci
+  ASAAS_WEBHOOK_TOKEN: token-do-webhook-asaas-somente-ci-0001
+  ASAAS_CARTEIRA_SOCIO: 00000000-0000-4000-8000-000000000001
+  ASAAS_PERCENTUAL_SOCIO: "50"
+  ASAAS_LOG: /tmp/asaas.log
+  ASAAS_ESTADO: /tmp/asaas-estado.json
+  API_COBRANCA_URL: http://127.0.0.1:8081
   WHATSAPP_LOG: /tmp/whatsapp.log
   EMAIL_LOG: /tmp/email.log
   BANCO_DE_TESTE: '1'
@@ -115,7 +126,7 @@ jobs:
           done
           psql_ci -f database/migracao-completa.sql
 
-      - name: Subir a API (php -S) e os provedores falsos (WhatsApp e e-mail)
+      - name: Subir a API (php -S, com e sem a cobrança) e os provedores falsos (WhatsApp, e-mail e Asaas)
         run: |
           cat > config/config.php <<PHP
           <?php
@@ -129,11 +140,14 @@ jobs:
           php -S 127.0.0.1:8099 tests/mock_provedores.php > /tmp/mock.log 2>&1 &
           # Vários processos: os testes disparam requisições simultâneas.
           PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8080 -t . > /tmp/api.log 2>&1 &
-          for _ in $(seq 1 30); do
-            curl -sf http://127.0.0.1:8080/health.php > /dev/null && break
-            sleep 1
+          COBRANCA_ATIVA=1 DIAS_DE_TESTE=14 PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8081 -t . > /tmp/api-cobranca.log 2>&1 &
+          for porta in 8080 8081; do
+            for _ in $(seq 1 30); do
+              curl -sf http://127.0.0.1:$porta/health.php > /dev/null && break
+              sleep 1
+            done
+            curl -s http://127.0.0.1:$porta/health.php
           done
-          curl -s http://127.0.0.1:8080/health.php
 
       # O banco já tem tudo (aplicado pelo psql acima): a primeira execução só
       # registra as automáticas em tb_migracao, a segunda não acha nada.
@@ -151,7 +165,7 @@ jobs:
 
       - name: Log da API (em caso de falha)
         if: failure()
-        run: tail -n 200 /tmp/api.log /tmp/mock.log || true
+        run: tail -n 200 /tmp/api.log /tmp/api-cobranca.log /tmp/mock.log || true
 
       - name: Nenhum segredo versionado
         run: |
@@ -254,20 +268,26 @@ jobs:
           psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -q -f database/migrations/001_schema_base.sql
           psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -q -f database/migracao-completa.sql
 
-      - name: Subir o container e os provedores falsos (WhatsApp e e-mail)
+      - name: Subir os containers (com e sem a cobrança) e os provedores falsos (WhatsApp, e-mail e Asaas)
         run: |
           php -S 127.0.0.1:8099 tests/mock_provedores.php > /tmp/mock.log 2>&1 &
-          docker run -d --name api --network host \
-            -e PORT=8080 -e DB_HOST -e DB_PORT -e DB_NAME -e DB_USER -e DB_PASSWORD -e JWT_SECRET_KEY \
-            -e CORS_ORIGENS -e SITE_URL -e BIOMETRIA_CHAVE -e WHATSAPP_API_URL -e WHATSAPP_TOKEN \
-            -e EMAIL_API_URL -e EMAIL_API_TOKEN -e EMAIL_REMETENTE -e ADMIN_EMAILS -e AGENDADOR_CHAVE -e AGENDADOR_ACEITA_DATA \
-            -e PROVEDORES_FALSOS_URL -e CONFIAR_PROXY \
-            biofrequencia-api:ci
-          for _ in $(seq 1 40); do
-            curl -sf http://127.0.0.1:8080/health.php > /dev/null && break
-            sleep 1
-          done
-          curl -s http://127.0.0.1:8080/health.php
+          variaveis="-e DB_HOST -e DB_PORT -e DB_NAME -e DB_USER -e DB_PASSWORD -e JWT_SECRET_KEY
+            -e CORS_ORIGENS -e SITE_URL -e BIOMETRIA_CHAVE -e WHATSAPP_API_URL -e WHATSAPP_TOKEN
+            -e EMAIL_API_URL -e EMAIL_API_TOKEN -e EMAIL_REMETENTE -e ADMIN_EMAILS -e AGENDADOR_CHAVE -e AGENDADOR_ACEITA_DATA
+            -e PROVEDORES_FALSOS_URL -e CONFIAR_PROXY
+            -e ASAAS_API_URL -e ASAAS_API_KEY -e ASAAS_WEBHOOK_TOKEN -e ASAAS_CARTEIRA_SOCIO -e ASAAS_PERCENTUAL_SOCIO"
+          esperar() {
+            for _ in $(seq 1 40); do
+              curl -sf "http://127.0.0.1:$1/health.php" > /dev/null && break
+              sleep 1
+            done
+            curl -s "http://127.0.0.1:$1/health.php"
+          }
+          docker run -d --name api --network host -e PORT=8080 $variaveis biofrequencia-api:ci
+          esperar 8080
+          # Só depois da primeira: as migrações automáticas já estão aplicadas.
+          docker run -d --name api-cobranca --network host -e PORT=8081 -e COBRANCA_ATIVA=1 -e DIAS_DE_TESTE=14 $variaveis biofrequencia-api:ci
+          esperar 8081
 
       # Só 001 e o script consolidado (até a 014) foram aplicados pelo psql:
       # as migrações a partir da 015 têm de ter vindo do próprio container.
@@ -289,4 +309,6 @@ jobs:
 
       - name: Log do container (em caso de falha)
         if: failure()
-        run: docker logs api 2>&1 | tail -n 200 || true
+        run: |
+          docker logs api 2>&1 | tail -n 200 || true
+          docker logs api-cobranca 2>&1 | tail -n 100 || true

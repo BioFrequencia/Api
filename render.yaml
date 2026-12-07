@@ -88,3 +88,28 @@ services:
       # segredo AGENDADOR_CHAVE do repositório no GitHub.
       - key: AGENDADOR_CHAVE
         sync: false
+      # Planos por escola e cobrança pelo Asaas. Desligada (vazio ou 0),
+      # tudo funciona como antes. Ligada, a escola sem plano pago (ou
+      # cortesia) fica bloqueada: antes de ligar, dê cortesia ou crie a
+      # assinatura das escolas que já usam o sistema (docs/COBRANCA.md).
+      - key: COBRANCA_ATIVA
+        sync: false
+      # Dias de teste para a escola que ainda não pagou, contados da
+      # primeira conta aprovada dela. Vazio ou 0: sem teste.
+      - key: DIAS_DE_TESTE
+        sync: false
+      # https://api-sandbox.asaas.com/v3 (testes) ou https://api.asaas.com/v3.
+      - key: ASAAS_API_URL
+        sync: false
+      # Chave de API do Asaas ($aact_...).
+      - key: ASAAS_API_KEY
+        sync: false
+      # Token do webhook (32+ caracteres), o mesmo cadastrado no Asaas.
+      - key: ASAAS_WEBHOOK_TOKEN
+        sync: false
+      # walletId da conta Asaas do sócio (split de cada mensalidade).
+      - key: ASAAS_CARTEIRA_SOCIO
+        sync: false
+      # Percentual do sócio no split (padrão 50).
+      - key: ASAAS_PERCENTUAL_SOCIO
+        sync: false

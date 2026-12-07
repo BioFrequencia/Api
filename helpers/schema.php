@@ -31,6 +31,8 @@ const OBJETOS_POR_MIGRACAO = [
               'tb_presenca.id_sala', 'tb_configuracao_escola.ano_letivo_encerrado'],
     '017' => ['tb_contato_comercial'],
     '018' => ['tb_responsavel.id_escola'],
+    '019' => ['tb_assinatura', 'tb_evento_pagamento'],
+    '020' => ['tb_assinatura.ciclo'],
 ];
 
 /** Lista das migrações (números) com algum objeto ausente no banco. */

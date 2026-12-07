@@ -118,6 +118,140 @@ if (str_starts_with($caminho, '/provedor/')) {
     return;
 }
 
+/*
+ * Asaas FALSO (cobrança das mensalidades): a API usa
+ * ASAAS_API_URL=http://.../asaas/v3. Guarda clientes, assinaturas e
+ * cobranças num arquivo (ASAAS_ESTADO) e registra cada pedido em ASAAS_LOG
+ * (método, rota, corpo, chave e User-Agent), que o teste lê. Chave que não
+ * começa com "$aact_" é recusada (401), como no Asaas; assinatura sem split,
+ * e atualização com split vazio (que desligaria o repasse), também (400).
+ * As rotas /_simular/... (só do teste) fazem o que o Asaas faria sozinho:
+ * marcar uma cobrança como paga ou vencida e gerar a mensalidade seguinte.
+ */
+if (str_starts_with($caminho, '/asaas/v3/')) {
+    $rota = substr($caminho, strlen('/asaas/v3'));
+    $metodo = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+    $cabecalhos = array_change_key_case(function_exists('getallheaders') ? (getallheaders() ?: []) : [], CASE_LOWER);
+    $chave = (string) ($cabecalhos['access_token'] ?? $_SERVER['HTTP_ACCESS_TOKEN'] ?? '');
+    parse_str((string) ($_SERVER['QUERY_STRING'] ?? ''), $consulta);
+    file_put_contents(getenv('ASAAS_LOG') ?: sys_get_temp_dir() . '/asaas.log', json_encode([
+        'metodo' => $metodo, 'rota' => $rota, 'consulta' => $consulta, 'corpo' => $dados,
+        'chave' => $chave, 'user_agent' => $cabecalhos['user-agent'] ?? null,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
+
+    $erroAsaas = function (int $status, string $codigo, string $descricao) {
+        http_response_code($status);
+        echo json_encode(['errors' => [['code' => $codigo, 'description' => $descricao]]], JSON_UNESCAPED_UNICODE);
+    };
+    if (!str_starts_with($chave, '$aact_')) {
+        $erroAsaas(401, 'invalid_access_token', 'A chave de API fornecida é inválida');
+        return;
+    }
+
+    $arquivo = fopen(getenv('ASAAS_ESTADO') ?: sys_get_temp_dir() . '/asaas-estado.json', 'c+');
+    flock($arquivo, LOCK_EX);
+    $estado = json_decode((string) stream_get_contents($arquivo), true) ?: ['seq' => 0, 'clientes' => [], 'assinaturas' => [], 'cobrancas' => []];
+    $novoId = function (string $prefixo) use (&$estado): string {
+        return $prefixo . '_teste' . str_pad((string) ++$estado['seq'], 6, '0', STR_PAD_LEFT);
+    };
+    $lista = fn(array $itens) => ['object' => 'list', 'hasMore' => false, 'totalCount' => count($itens), 'limit' => 10, 'offset' => 0, 'data' => array_values($itens)];
+    $status = 200;
+    $resposta = null;
+
+    if ($metodo === 'GET' && $rota === '/customers') {
+        $resposta = $lista(array_filter($estado['clientes'], fn($c) =>
+            (!isset($consulta['externalReference']) || ($c['externalReference'] ?? null) === $consulta['externalReference'])
+            && (!isset($consulta['cpfCnpj']) || $c['cpfCnpj'] === $consulta['cpfCnpj'])));
+    } elseif ($metodo === 'POST' && $rota === '/customers') {
+        if (empty($dados['name']) || empty($dados['cpfCnpj'])) {
+            $status = 400;
+            $resposta = ['errors' => [['code' => 'invalid_object', 'description' => 'Informe o nome e o CPF/CNPJ do cliente.']]];
+        } else {
+            $id = $novoId('cus');
+            $estado['clientes'][$id] = ['object' => 'customer', 'id' => $id] + $dados;
+            $resposta = $estado['clientes'][$id];
+        }
+    } elseif ($metodo === 'PUT' && preg_match('#^/customers/([\w-]+)$#', $rota, $m)) {
+        if (!isset($estado['clientes'][$m[1]])) {
+            $status = 404;
+            $resposta = ['errors' => [['code' => 'not_found', 'description' => 'Cliente não encontrado.']]];
+        } else {
+            $estado['clientes'][$m[1]] = $dados + $estado['clientes'][$m[1]];
+            $resposta = $estado['clientes'][$m[1]];
+        }
+    } elseif ($metodo === 'POST' && $rota === '/subscriptions') {
+        $split = $dados['split'] ?? null;
+        $splitValido = is_array($split) && $split !== [] && array_filter($split, fn($s) => empty($s['walletId']) || !is_numeric($s['percentualValue'] ?? null)) === [];
+        if (!isset($estado['clientes'][$dados['customer'] ?? '']) || ($dados['billingType'] ?? '') !== 'UNDEFINED'
+            || !in_array($dados['cycle'] ?? '', ['MONTHLY', 'YEARLY'], true) || !is_numeric($dados['value'] ?? null) || empty($dados['nextDueDate']) || !$splitValido) {
+            $status = 400;
+            $resposta = ['errors' => [['code' => 'invalid_object', 'description' => 'Assinatura inválida para o teste (cliente, UNDEFINED, MONTHLY ou YEARLY, valor, vencimento e split).']]];
+        } else {
+            $id = $novoId('sub');
+            $estado['assinaturas'][$id] = ['object' => 'subscription', 'id' => $id, 'status' => 'ACTIVE', 'deleted' => false] + $dados;
+            $idCobranca = $novoId('pay');
+            $estado['cobrancas'][$idCobranca] = [
+                'object' => 'payment', 'id' => $idCobranca, 'subscription' => $id, 'customer' => $dados['customer'],
+                'value' => (float) $dados['value'], 'dueDate' => $dados['nextDueDate'], 'status' => 'PENDING', 'billingType' => 'UNDEFINED',
+                'invoiceUrl' => "https://sandbox.asaas.test/i/$idCobranca", 'externalReference' => $dados['externalReference'] ?? null,
+            ];
+            $resposta = $estado['assinaturas'][$id];
+        }
+    } elseif ($metodo === 'GET' && preg_match('#^/subscriptions/([\w-]+)/payments$#', $rota, $m)) {
+        $resposta = $lista(array_filter($estado['cobrancas'], fn($c) => $c['subscription'] === $m[1]
+            && (!isset($consulta['status']) || $c['status'] === $consulta['status'])));
+    } elseif (in_array($metodo, ['PUT', 'DELETE'], true) && preg_match('#^/subscriptions/([\w-]+)$#', $rota, $m)) {
+        $assinatura = $estado['assinaturas'][$m[1]] ?? null;
+        if ($assinatura === null || $assinatura['deleted']) {
+            $status = 404;
+            $resposta = ['errors' => [['code' => 'not_found', 'description' => 'Assinatura não encontrada.']]];
+        } elseif ($metodo === 'DELETE') {
+            $estado['assinaturas'][$m[1]]['deleted'] = true;
+            $estado['cobrancas'] = array_filter($estado['cobrancas'], fn($c) => $c['subscription'] !== $m[1] || !in_array($c['status'], ['PENDING', 'OVERDUE'], true));
+            $resposta = ['deleted' => true, 'id' => $m[1]];
+        } elseif (array_key_exists('split', $dados) && empty($dados['split'])) {
+            $status = 400;
+            $resposta = ['errors' => [['code' => 'split_removido', 'description' => 'Split vazio desligaria o repasse ao sócio.']]];
+        } else {
+            $estado['assinaturas'][$m[1]] = $dados + $assinatura;
+            if (($dados['updatePendingPayments'] ?? false) === true && isset($dados['value'])) {
+                foreach ($estado['cobrancas'] as $id => $cobranca) {
+                    if ($cobranca['subscription'] === $m[1] && $cobranca['status'] === 'PENDING') {
+                        $estado['cobrancas'][$id]['value'] = (float) $dados['value'];
+                    }
+                }
+            }
+            $resposta = $estado['assinaturas'][$m[1]];
+        }
+    } elseif ($metodo === 'POST' && preg_match('#^/_simular/payments/([\w-]+)$#', $rota, $m) && isset($estado['cobrancas'][$m[1]])) {
+        // Só do teste: a escola pagou (ou a cobrança venceu), como o Asaas faria antes do aviso.
+        $estado['cobrancas'][$m[1]] = $dados + $estado['cobrancas'][$m[1]];
+        $resposta = $estado['cobrancas'][$m[1]];
+    } elseif ($metodo === 'POST' && preg_match('#^/_simular/subscriptions/([\w-]+)/payments$#', $rota, $m) && isset($estado['assinaturas'][$m[1]])) {
+        // Só do teste: a mensalidade seguinte que o Asaas gera sozinho.
+        $idCobranca = $novoId('pay');
+        $estado['cobrancas'][$idCobranca] = $dados + [
+            'object' => 'payment', 'id' => $idCobranca, 'subscription' => $m[1], 'customer' => $estado['assinaturas'][$m[1]]['customer'],
+            'value' => (float) $estado['assinaturas'][$m[1]]['value'], 'status' => 'PENDING', 'billingType' => 'UNDEFINED',
+            'invoiceUrl' => "https://sandbox.asaas.test/i/$idCobranca", 'externalReference' => $estado['assinaturas'][$m[1]]['externalReference'] ?? null,
+        ];
+        $resposta = $estado['cobrancas'][$idCobranca];
+    } else {
+        $status = 404;
+        $resposta = ['errors' => [['code' => 'not_found', 'description' => "Rota falsa desconhecida: $metodo $rota"]]];
+    }
+
+    ftruncate($arquivo, 0);
+    rewind($arquivo);
+    fwrite($arquivo, json_encode($estado, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    fflush($arquivo);
+    flock($arquivo, LOCK_UN);
+    fclose($arquivo);
+    http_response_code($status);
+    echo json_encode($resposta, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    return;
+}
+
 if (str_starts_with($caminho, '/email')) {
     // Formato da API do Resend: { from, to: [...], subject, text, html? }
     $destinos = array_map('strval', (array) ($dados['to'] ?? []));

@@ -9,7 +9,10 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
 
 /**
  * "Tentar de novo" numa mensagem que deu erro no envio (o provedor recusou
- * ou não respondeu): { id_notificacao } -> { id_notificacao, status }.
+ * ou não respondeu): { id_notificacao } -> { id_notificacao, status, erro, link }.
+ *
+ * Sem envio automático agora (plano Básico, com a cobrança ligada), a
+ * mensagem volta para pendente com o link pronto (wa.me ou mailto:).
  *
  * A linha é tomada num UPDATE só (de 'Erro' para 'Pendente') antes de
  * sair: dois cliques ou duas pessoas ao mesmo tempo não mandam duas
@@ -83,4 +86,7 @@ $mensagem = match ($status) {
     'erro' => "O envio falhou de novo. Confira o contato do responsável ou tente mais tarde.",
     default => "Sem envio automático agora: a mensagem ficou para você mandar pelo link.",
 };
-enviarSucesso($mensagem, ['id_notificacao' => $idNotificacao, 'status' => $status, 'erro' => $erroEnvio]);
+$link = $status === 'pendente' ? linkManualDaNotificacao(
+    (string) $linha['canal'], $status, (string) $conteudo, $responsavel['telefone_responsavel'] ?? null, $responsavel['email_responsavel'] ?? null, $assunto
+) : null;
+enviarSucesso($mensagem, ['id_notificacao' => $idNotificacao, 'status' => $status, 'erro' => $erroEnvio, 'link' => $link]);

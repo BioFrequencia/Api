@@ -8,7 +8,14 @@ Enquanto não houver provedor, **nada é simulado**:
 
 - **WhatsApp:** a mensagem fica em Notificações com um link `wa.me` pronto.
   A coordenação clica e envia pelo WhatsApp da escola.
-- **E-mail:** a mensagem fica na fila, com a situação "pendente".
+- **E-mail:** a mensagem fica na fila, com a situação "pendente" e um link
+  `mailto:` pronto (abre o programa de e-mail com o destinatário, o assunto
+  e o texto preenchidos).
+
+Com a cobrança ligada (`COBRANCA_ATIVA=1`), o envio automático é do **plano
+Pro**: a escola no Básico, ou com a mensalidade atrasada além da carência,
+fica no envio manual acima mesmo tendo canal próprio. Ver a seção 0.1 e
+`docs/COBRANCA.md`.
 
 O sistema só marca **enviada** quando o provedor aceita o envio. Se o
 provedor recusa, a mensagem fica com **erro** e o motivo que ele deu.
@@ -46,6 +53,28 @@ Desde a migração 015, cada escola cadastra **os próprios canais** em
 Por que não SMTP (ex.: Gmail com senha de app)? O plano gratuito do Render
 bloqueia as portas de SMTP (25, 465 e 587); só APIs por HTTPS funcionam.
 
+### 0.1 Envio automático e o plano da escola
+
+Com `COBRANCA_ATIVA` desligada (o padrão), nada desta seção vale: todas as
+escolas enviam como descrito acima.
+
+Com ela ligada, quem decide é `helpers/plano.php` (migração 019), num lugar
+só: `entregarMensagem` (`helpers/avisos.php`) pergunta se a escola tem envio
+automático antes de chamar qualquer provedor.
+
+| Plano efetivo da escola | O que acontece |
+| --- | --- |
+| **Pro** (pago, na carência de 7 dias ou cortesia) | Tudo automático: aviso a cada registro, aviso por limite, resumo às famílias, mensagens da coordenação e "Tentar de novo". |
+| **Básico** (ou Pro com a mensalidade vencida há mais de 7 dias) | Nada sai sozinho. WhatsApp: link `wa.me`. E-mail: pendente, com o link `mailto:`. O resumo às famílias não é gerado (a escola é contada em `escolas_sem_plano`). |
+
+As telas recebem o motivo para mostrar à coordenação:
+`envio_automatico: false` e `motivo_envio_manual: { codigo, texto }` em
+`escola/canais.php`, `notificacao/contatos.php` e `notificacao/modelos.php`
+(ex.: `plano_basico` / "Plano Básico: envio manual." ou `pagamento_em_atraso`).
+Cada notificação pendente traz o `link` pronto em
+`notificacao/listarNotificacoes.php`, `notificacao/enviar.php` e
+`notificacao/reenviar.php`.
+
 ## 1. Eventos que disparam mensagem
 
 Os disparos são decididos em `helpers/avisos.php`, sempre **depois** que o
@@ -58,7 +87,7 @@ aviso é ligado ou desligado pela gestão da escola, em Configurações.
 | Saída antecipada registrada | A cada registro | Ligado | `aviso_saida_antecipada` |
 | Aluno passou do limite de entradas atrasadas | Logo depois do registro que fez passar do limite, e de novo ao abrir Alertas | Ligado | `aviso_limite_atrasos` |
 | Aluno passou do limite de saídas antecipadas | Idem | Ligado | `aviso_limite_saidas` |
-| Resumo às famílias (quantas entradas atrasadas e saídas antecipadas no período; só para quem teve alguma) | Toda segunda-feira (semana anterior) ou todo dia 1º (mês anterior) | Semanal | `resumo_periodico` (migração 014) |
+| Resumo às famílias (quantas entradas atrasadas e saídas antecipadas no período; só para quem teve alguma) | Toda segunda-feira (semana anterior) ou todo dia 1º (mês anterior); com a cobrança ligada, só no plano Pro | Semanal | `resumo_periodico` (migração 014) |
 | Mensagem escrita pela coordenação | Ao clicar em Enviar, em Enviar mensagem | Sempre | — |
 | Conta: confirmação de e-mail e "Esqueci minha senha" | Ao se cadastrar ou pedir a senha nova (só e-mail) | Sempre | — |
 

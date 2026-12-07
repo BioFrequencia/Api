@@ -17,6 +17,10 @@ require_once __DIR__ . '/tempo.php';
  * manhã); a API decide quem está no dia. Rodar duas vezes no mesmo dia
  * não manda duas vezes: cada mensagem entra em tb_notificacao com uma
  * chave do período (chave_envio) ANTES de sair.
+ *
+ * Com a cobrança ligada, o resumo é do plano Pro: as escolas sem envio
+ * automático (helpers/plano.php) ficam de fora - o resumo não vira dezenas
+ * de links para a coordenação mandar um a um.
  */
 
 /**
@@ -169,16 +173,20 @@ function enviarResumoDoAluno(PDO $conexao, array $aluno, array $escola, array $p
  * Só as escolas em que hoje é dia de mandar (pela frequência de cada uma)
  * e só alunos com algum registro no período.
  *
- * @return array{escolas: int, alunos: int, enviados: int, na_fila: int, falhas: int, repetidos: int, sem_contato: int}
+ * @return array{escolas: int, alunos: int, enviados: int, na_fila: int, falhas: int, repetidos: int, sem_contato: int, escolas_sem_plano: int}
  */
 function rodarResumoPeriodico(PDO $conexao, string $hojeLocal): array {
-    $total = ['escolas' => 0, 'alunos' => 0, 'enviados' => 0, 'na_fila' => 0, 'falhas' => 0, 'repetidos' => 0, 'sem_contato' => 0];
+    $total = ['escolas' => 0, 'alunos' => 0, 'enviados' => 0, 'na_fila' => 0, 'falhas' => 0, 'repetidos' => 0, 'sem_contato' => 0, 'escolas_sem_plano' => 0];
     $escolas = $conexao->query("SELECT DISTINCT id_escola FROM tb_sala ORDER BY id_escola")->fetchAll(PDO::FETCH_COLUMN);
     foreach ($escolas as $idEscola) {
         $idEscola = (int) $idEscola;
         $config = configuracaoDaEscola($conexao, $idEscola);
         $periodo = periodoDoResumo($config['resumo_periodico'], $hojeLocal);
         if ($periodo === null) {
+            continue;
+        }
+        if (!envioAutomaticoLiberado($conexao, $idEscola)) {
+            $total['escolas_sem_plano']++;
             continue;
         }
         $alunos = alunosParaResumo($conexao, $idEscola, $periodo['inicio'], $periodo['fim']);
