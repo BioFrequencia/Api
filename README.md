@@ -197,6 +197,8 @@ ocorrencia/       ocorrências enviadas pelo app e revisão pela coordenação
 notificacao/      mensagens aos responsáveis: histórico, envio pela coordenação (modelos,
                   contatos, prévia, envio) e "tentar de novo"
 responsavel/      cadastro e vínculo de responsáveis
+familia/          app BioFrequência Família (responsáveis, só leitura, autenticação própria):
+                  código por e-mail, filhos, registros e avisos (docs/APP-FAMILIA.md)
 relatorio/        exportação XML
 importacao/       importação de turmas e alunos por planilha: modelo .xlsx, prévia e confirmação
 tests/            testes unitários e de integração
@@ -378,6 +380,10 @@ a variável para simular redes diferentes.
   todos os aparelhos conectados.
 - Autenticação via JWT (`Authorization: Bearer <token>`) obrigatória em
   todo endpoint que expõe dado de aluno/coordenação.
+- App da família (`familia/`): token próprio (escopo `familia`, chave
+  separada), recusado nos endpoints da equipe, e o da equipe recusado lá.
+  Login por CPF + código de 6 números por e-mail (só o HMAC no banco),
+  resposta igual com ou sem CPF cadastrado. Ver `docs/APP-FAMILIA.md`.
 - Mensagens de erro para o cliente nunca incluem detalhes de exceção/SQL
   (`helpers/resposta.php`); o detalhe completo vai para o log do
   servidor.
@@ -403,6 +409,7 @@ a variável para simular redes diferentes.
 | `SMTP_REMETENTE` | não | Alternativa ao e-mail por HTTP: remetente para o `mail()` do PHP, num servidor com sendmail. |
 | `CONFIAR_PROXY` | no Render | `1` quando a API fica atrás de um proxy (o balanceador do Render): o formulário de contato do site lê o IP do último endereço do `X-Forwarded-For` (o que o balanceador acrescentou), para o limite por rede. Sem ela vale o `REMOTE_ADDR`. Nunca ligue num servidor exposto direto: qualquer um forja o cabeçalho. |
 | `COBRANCA_ATIVA` | não | `1` liga os planos por escola (Básico R$ 300/mês ou R$ 3.000/ano, até 5 contas; Pro R$ 450/mês ou R$ 4.500/ano, até 15 contas e o software desktop) e a cobrança pelo Asaas. **Desligada (padrão), tudo funciona como antes**: todas as escolas têm envio automático e nada é cobrado. **Ligada, a escola sem plano pago, cortesia ou teste fica bloqueada** (403 `assinatura_necessaria` em tudo, menos entrar, conta, plano e suporte): antes de ligar, dê cortesia ou crie a assinatura das escolas que já usam o sistema. Ver `docs/COBRANCA.md`. |
+| `FAMILIA_ATIVA` | não | `1` liga o app **BioFrequência Família** (responsáveis, só leitura) para todas as escolas **enquanto a cobrança estiver desligada** (padrão: desligado). Com `COBRANCA_ATIVA=1` ela não vale: o app fica só para as escolas no Pro com o acesso liberado. Ver `docs/APP-FAMILIA.md`. |
 | `DIAS_DE_TESTE` | não | Dias de teste da escola que ainda não pagou, contados da primeira conta aprovada dela (padrão 0: sem teste). No teste a escola usa tudo do Básico. Só vale com `COBRANCA_ATIVA`. |
 | `ASAAS_API_URL` | com a cobrança | API do Asaas: `https://api-sandbox.asaas.com/v3` (testes) ou `https://api.asaas.com/v3` (produção). |
 | `ASAAS_API_KEY` | com a cobrança | Chave de API da conta do Asaas que recebe (começa com `$aact_`). Vai no cabeçalho `access_token`. Se o `$` do começo se perder (alguns painéis e `.env` o tratam como variável), a API o devolve. |
