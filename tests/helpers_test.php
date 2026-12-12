@@ -245,6 +245,50 @@ $catalogo = lerCatalogoCsv(ARQUIVO_CATALOGO_ESCOLAS);
 afirmar('catálogo da SEDUC: 5.795 escolas com código CIE único', count($catalogo) === 5795
     && count(array_unique(array_column($catalogo, 'codigo_cie'))) === 5795);
 afirmar('catálogo: CEP com 8 dígitos (zero à esquerda mantido)', count(array_filter($catalogo, fn($e) => $e['cep'] !== null && !preg_match('/^\d{8}$/', $e['cep']))) === 0);
+afirmar('nome de exibição de escola privada: sem "E.E.", siglas e acentos mantidos',
+    nomeDeExibicaoEscola('CEI SÃO JOSÉ II', 40) === 'CEI São José II' && nomeDeExibicaoEscola('COLÉGIO DOM PEDRO I', 0) === 'Colégio Dom Pedro I');
+afirmar('busca no SQL: cada acento vira a mesma letra de normalizarTextoBusca()',
+    mb_strlen(ACENTOS_BUSCA) === strlen(SEM_ACENTOS_BUSCA)
+    && normalizarTextoBusca(implode(' ', mb_str_split(ACENTOS_BUSCA))) === implode(' ', str_split(SEM_ACENTOS_BUSCA)));
+afirmar('busca no SQL: coluna em maiúsculas e sem acento', colunaSemAcento('e.bairro') === "translate(upper(e.bairro), '" . ACENTOS_BUSCA . "', '" . SEM_ACENTOS_BUSCA . "')");
+
+// Migração 021: escolas privadas da cidade de São Paulo (MIEST da SEDUC).
+$sqlPrivadas = (string) file_get_contents(__DIR__ . '/../database/migrations/021_escolas_privadas_sp.sql');
+$colunasPrivadas = ['codigo_cie', 'codigo_inep', 'nome_escola', 'nome_oficial', 'diretoria_ensino', 'distrito', 'tipo_escola',
+    'endereco', 'numero', 'complemento', 'bairro', 'cep', 'zona', 'latitude', 'longitude'];
+$privadas = [];
+foreach (preg_split('/\R/', $sqlPrivadas) as $linhaSql) {
+    if (preg_match('/^\((.*)\),?$/', $linhaSql, $tupla)) {
+        $valores = array_map(fn($v) => $v === 'NULL' ? null : $v, str_getcsv($tupla[1], ',', "'", ''));
+        $privadas[] = count($valores) === count($colunasPrivadas) ? array_combine($colunasPrivadas, array_map('trim', $valores)) : [];
+    }
+}
+afirmar('migração 021: 4.411 escolas privadas, com CIE e INEP únicos', count($privadas) === 4411
+    && count(array_filter($privadas, fn($e) => $e === [])) === 0
+    && count(array_unique(array_column($privadas, 'codigo_cie'))) === 4411 && count(array_unique(array_column($privadas, 'codigo_inep'))) === 4411);
+afirmar('migração 021: INEP de SP é 35 + o código CIE, como nas estaduais',
+    count(array_filter($privadas, fn($e) => $e['codigo_inep'] !== sprintf('35%06d', (int) $e['codigo_cie']))) === 0);
+afirmar('migração 021: nenhum código já usado por uma estadual do catálogo',
+    array_intersect(array_column($privadas, 'codigo_cie'), array_column($catalogo, 'codigo_cie')) === []);
+afirmar('migração 021: nome oficial em maiúsculas e nome de exibição gerado por nomeDeExibicaoEscola()',
+    count(array_filter($privadas, fn($e) => $e['nome_oficial'] !== mb_strtoupper($e['nome_oficial'])
+        || $e['nome_escola'] !== nomeDeExibicaoEscola($e['nome_oficial'], $e['tipo_escola'] === null ? null : (int) $e['tipo_escola']))) === 0);
+afirmar('migração 021: toda escola com diretoria de ensino, e CEP com 8 dígitos',
+    count(array_filter($privadas, fn($e) => $e['diretoria_ensino'] === null || ($e['cep'] !== null && !preg_match('/^\d{8}$/', $e['cep'])))) === 0);
+$sqlPrivadasSemComentarios = (string) preg_replace('/--[^\n]*/', '', $sqlPrivadas);
+afirmar('migração 021: rede PRIVADA e município SAO PAULO (IBGE 3550308), na escola nova e na vinculada',
+    substr_count($sqlPrivadas, 'INSERT INTO tb_escola') === 1
+    && str_contains($sqlPrivadas, "'PRIVADA', p.diretoria_ensino, 'SAO PAULO', 3550308")
+    && str_contains($sqlPrivadas, "rede = 'PRIVADA',") && str_contains($sqlPrivadas, "municipio = 'SAO PAULO', codigo_ibge = 3550308"));
+afirmar('migração 021: pula a escola cujo CIE ou INEP já existe, e não apaga nada',
+    str_contains($sqlPrivadas, "WHERE NOT EXISTS (SELECT 1 FROM tb_escola e WHERE e.codigo_cie = p.codigo_cie)\n  AND NOT EXISTS (SELECT 1 FROM tb_escola e WHERE e.codigo_inep = p.codigo_inep);")
+    && !preg_match('/^\s*DELETE\b/mi', $sqlPrivadasSemComentarios) && problemaNaMigracaoAutomatica($sqlPrivadas) === null);
+afirmar('migração 021: só atualiza escola cadastrada à mão (sem CIE nem INEP), pela chave do nome de chaveNomeEscola()',
+    preg_match_all('/^\s*UPDATE\b/mi', $sqlPrivadasSemComentarios) === 1
+    && str_contains($sqlPrivadas, "WHERE e.codigo_cie IS NULL AND e.codigo_inep IS NULL")
+    && str_contains($sqlPrivadas, "WHERE e.id_escola = v.id_escola AND e.codigo_cie IS NULL;")
+    && str_contains($sqlPrivadas, colunaSemAcento('p.nome_oficial')) && str_contains($sqlPrivadas, colunaSemAcento('e.nome_escola'))
+    && substr_count($sqlPrivadas, "'[^A-Z0-9]+', ' ', 'g')),\n                          '^(E E|EE|ESCOLA ESTADUAL) ', '')") === 2);
 
 // ---------- avisos aos responsáveis (helpers/avisos.php) ----------
 $contatos = ['telefone_responsavel' => '11999990001', 'email_responsavel' => 'mae@exemplo.test'];
