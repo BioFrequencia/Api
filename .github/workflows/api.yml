@@ -53,6 +53,14 @@ env:
   ASAAS_LOG: /tmp/asaas.log
   ASAAS_ESTADO: /tmp/asaas-estado.json
   API_COBRANCA_URL: http://127.0.0.1:8081
+  # Assistente com IA no Workers AI falso. Limite baixo para o teste chegar nele.
+  IA_ATIVA: "1"
+  IA_API_URL: http://127.0.0.1:8099/cloudflare/client/v4
+  CLOUDFLARE_ACCOUNT_ID: conta-cloudflare-somente-ci
+  CLOUDFLARE_AI_TOKEN: token-ia-somente-ci
+  IA_LIMITE_DIARIO: "6"
+  IA_LIMITE_DIARIO_TOTAL: "8"
+  IA_LOG: /tmp/ia.log
   WHATSAPP_LOG: /tmp/whatsapp.log
   EMAIL_LOG: /tmp/email.log
   BANCO_DE_TESTE: '1'
@@ -275,7 +283,8 @@ jobs:
             -e CORS_ORIGENS -e SITE_URL -e BIOMETRIA_CHAVE -e WHATSAPP_API_URL -e WHATSAPP_TOKEN
             -e EMAIL_API_URL -e EMAIL_API_TOKEN -e EMAIL_REMETENTE -e ADMIN_EMAILS -e AGENDADOR_CHAVE -e AGENDADOR_ACEITA_DATA
             -e PROVEDORES_FALSOS_URL -e CONFIAR_PROXY
-            -e ASAAS_API_URL -e ASAAS_API_KEY -e ASAAS_WEBHOOK_TOKEN -e ASAAS_CARTEIRA_SOCIO -e ASAAS_PERCENTUAL_SOCIO"
+            -e ASAAS_API_URL -e ASAAS_API_KEY -e ASAAS_WEBHOOK_TOKEN -e ASAAS_CARTEIRA_SOCIO -e ASAAS_PERCENTUAL_SOCIO
+            -e IA_ATIVA -e IA_API_URL -e CLOUDFLARE_ACCOUNT_ID -e CLOUDFLARE_AI_TOKEN -e IA_LIMITE_DIARIO -e IA_LIMITE_DIARIO_TOTAL"
           esperar() {
             for _ in $(seq 1 40); do
               curl -sf "http://127.0.0.1:$1/health.php" > /dev/null && break

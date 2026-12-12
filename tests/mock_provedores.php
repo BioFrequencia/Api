@@ -252,6 +252,48 @@ if (str_starts_with($caminho, '/asaas/v3/')) {
     return;
 }
 
+/*
+ * Workers AI FALSO (Assistente BioFrequência): a API usa
+ * IA_API_URL=http://.../cloudflare/client/v4 e chama
+ * /accounts/{conta}/ai/run/{modelo}, como na Cloudflare. Cada pedido vira
+ * uma linha em IA_LOG (conta, modelo, token e o corpo inteiro), que o teste
+ * lê para conferir que nenhum dado pessoal saiu. Token terminado em
+ * "invalido" é recusado (401); pergunta com "#falha-do-provedor#" dá 500 e
+ * com "#limite-do-provedor#", o 429 da cota gratuita esgotada. A resposta
+ * cita o primeiro "Aluno N" do contexto, para o teste ver o nome voltar.
+ */
+if (preg_match('#^/cloudflare/client/v4/accounts/([^/]+)/ai/run/(@.+)$#', $caminho, $partes)) {
+    $bearer = preg_replace('/^Bearer\s+/i', '', (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? ''));
+    $mensagens = (array) ($dados['messages'] ?? []);
+    $usuario = (string) ($mensagens === [] ? '' : (end($mensagens)['content'] ?? ''));
+    file_put_contents(getenv('IA_LOG') ?: sys_get_temp_dir() . '/ia.log', json_encode([
+        'conta' => $partes[1], 'modelo' => $partes[2], 'auth' => $bearer, 'corpo' => $dados,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
+    $erroCloudflare = function (int $status, int $codigo, string $mensagem) {
+        http_response_code($status);
+        echo json_encode(['result' => null, 'success' => false, 'errors' => [['code' => $codigo, 'message' => $mensagem]], 'messages' => []]);
+    };
+    if (str_ends_with($bearer, 'invalido')) {
+        $erroCloudflare(401, 10000, 'Authentication error');
+        return;
+    }
+    if (str_contains($usuario, '#falha-do-provedor#')) {
+        $erroCloudflare(500, 3043, 'Internal server error');
+        return;
+    }
+    if (str_contains($usuario, '#limite-do-provedor#')) {
+        $erroCloudflare(429, 4006, 'you have used up your daily free allocation of 10,000 neurons');
+        return;
+    }
+    $aluno = preg_match('/"aluno":"(Aluno \d+)"/u', $usuario, $m) ? $m[1] : null;
+    echo json_encode(['result' => ['response' => $aluno === null
+            ? 'Pelos dados enviados, nenhum aluno teve ocorrências no período.'
+            : "Pelos dados, $aluno é quem mais precisa de atenção. Sugestão: conversar com a família.",
+        'usage' => ['prompt_tokens' => 100, 'completion_tokens' => 20, 'total_tokens' => 120]],
+        'success' => true, 'errors' => [], 'messages' => []], JSON_UNESCAPED_UNICODE);
+    return;
+}
+
 if (str_starts_with($caminho, '/email')) {
     // Formato da API do Resend: { from, to: [...], subject, text, html? }
     $destinos = array_map('strval', (array) ($dados['to'] ?? []));

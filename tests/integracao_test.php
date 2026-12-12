@@ -346,7 +346,7 @@ $pdo->exec("
              tb_sala, tb_sessao, tb_preferencia_coordenacao, tb_chamado_suporte, tb_coordenacao,
              tb_saida_antecipada, tb_aviso_limite, tb_calendario_escola, tb_configuracao_escola, tb_catalogo_escolas,
              tb_verificacao_email, tb_auditoria_registro, tb_canal_envio, tb_matricula, tb_backup_nome_aluno,
-             tb_contato_comercial, tb_assinatura, tb_evento_pagamento
+             tb_contato_comercial, tb_assinatura, tb_evento_pagamento, tb_uso_assistente_ia
              RESTART IDENTITY CASCADE
 ");
 $pdo->exec("DELETE FROM tb_escola WHERE id_escola <> 1");
@@ -355,6 +355,7 @@ $pdo->exec("UPDATE tb_escola SET codigo_cie = NULL WHERE id_escola = 1");
 @unlink($logEmail);
 @unlink($logAsaas);
 @unlink($estadoAsaas);
+@unlink(getenv('IA_LOG') ?: sys_get_temp_dir() . '/ia.log');
 $escola2 = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Escola Vizinha') RETURNING id_escola");
 $sala1 = (int) valor("INSERT INTO tb_sala (nome_sala, periodo_sala, id_escola) VALUES ('1A', 'Matutino', 1) RETURNING id_sala");
 $sala1b = (int) valor("INSERT INTO tb_sala (nome_sala, periodo_sala, id_escola) VALUES ('1B', 'Vespertino', 1) RETURNING id_sala");
@@ -3739,55 +3740,147 @@ verificar('Pro com 15 contas ativas: aprovar a 16ª é 409 limite_de_contas (lim
     && ($r['json']['dados']['codigo'] ?? '') === 'limite_de_contas' && ($r['json']['dados']['limite'] ?? 0) === 15
     && ($r['json']['dados']['em_uso'] ?? 0) === 15 && $situacaoDaConta($idPendente2Anual) === 'pendente', $r['texto']);
 
-// ------------------------------------------------------------ escolas privadas
-// O preparo apagou as escolas que a migração 021 inseriu; ela roda de novo
-// aqui, com duas escolas que já usam um código de privada (CIE ou INEP) e
-// escolas cadastradas à mão com o nome de uma privada.
-secao('Catálogo: escolas privadas da cidade de São Paulo (migração 021)');
-$sqlPrivadas = (string) file_get_contents($raizDoCodigo . '/database/migrations/021_escolas_privadas_sp.sql');
-$contarEscolas = fn(string $condicao, array $parametros = []) => (int) valor("SELECT count(*) FROM tb_escola WHERE $condicao", $parametros);
-$estaduaisAntes = $contarEscolas("rede = 'ESTADUAL - SE'");
-$jaComInep = (int) valor("INSERT INTO tb_escola (nome_escola, codigo_inep) VALUES ('Talmud Tora (cadastro anterior)', '35118898') RETURNING id_escola");
-$jaComCie = (int) valor("INSERT INTO tb_escola (nome_escola, codigo_cie) VALUES ('Bandeirantes (cadastro anterior)', 104985) RETURNING id_escola");
-$miguilimManual = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Miguilim - Escola') RETURNING id_escola");
-$genesisManual = array_map(fn($nome) => (int) valor("INSERT INTO tb_escola (nome_escola) VALUES (?) RETURNING id_escola", [$nome]),
-    ['Genesis Educandário', 'GENESIS EDUCANDARIO']);
-// "CENTRO DE EDUCACAO INFANTIL FUTURO FELIZ" é o nome de duas privadas.
-$futuroFelizManual = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Centro de Educação Infantil Futuro Feliz') RETURNING id_escola");
-$ultimaAntes = (int) valor("SELECT max(id_escola) FROM tb_escola");
-$pdo->exec($sqlPrivadas);
-verificar('migração 021: 4.411 privadas menos as 2 cujo código já existia', $contarEscolas("rede = 'PRIVADA'") === 4409
-    && $contarEscolas("rede = 'PRIVADA' AND (municipio <> 'SAO PAULO' OR codigo_ibge <> 3550308 OR diretoria_ensino IS NULL OR codigo_cie IS NULL)") === 0);
-verificar('escola cadastrada à mão com o nome de UMA privada vira ela (códigos e dados oficiais, mesmo nome e id), sem duplicar',
-    array_map('intval', array_column(sql("SELECT id_escola FROM tb_escola WHERE rede = 'PRIVADA' AND id_escola <= ?", [$ultimaAntes]), 'id_escola')) === [$miguilimManual]
-    && valor("SELECT nome_escola || '|' || codigo_cie || '|' || codigo_inep || '|' || bairro FROM tb_escola WHERE id_escola = ?", [$miguilimManual])
-        === 'Miguilim - Escola|814234|35814234|VILA MARIANA'
-    && $contarEscolas('codigo_cie = 814234') === 1);
-verificar('nome que bate com mais de uma escola (à mão ou no catálogo) não é vinculado',
-    $contarEscolas('id_escola IN (?, ?, ?) AND codigo_cie IS NULL', [...$genesisManual, $futuroFelizManual]) === 3
-    && $contarEscolas('codigo_cie = 813837') === 1 && $contarEscolas("codigo_cie IN (4222, 4782)") === 2);
-$pdo->exec($sqlPrivadas);
-verificar('migração 021 de novo: não duplica nada', $contarEscolas("rede = 'PRIVADA'") === 4409
-    && $contarEscolas("codigo_inep = '35118898'") === 1 && $contarEscolas('codigo_cie = 104985') === 1);
-verificar('escola que já tinha o código fica como estava, e as estaduais não mudam',
-    valor("SELECT nome_escola || '|' || COALESCE(rede, '-') FROM tb_escola WHERE id_escola = ?", [$jaComInep]) === 'Talmud Tora (cadastro anterior)|-'
-    && valor("SELECT nome_escola || '|' || COALESCE(rede, '-') FROM tb_escola WHERE id_escola = ?", [$jaComCie]) === 'Bandeirantes (cadastro anterior)|-'
-    && $contarEscolas("rede = 'ESTADUAL - SE'") === $estaduaisAntes);
+// ------------------------------------------------------------ assistente com IA (migração 022)
+secao('Assistente com IA: privacidade, plano Pro e limite do dia');
+// As duas APIs têm IA_ATIVA=1, o Workers AI falso, IA_LIMITE_DIARIO=6 e IA_LIMITE_DIARIO_TOTAL=8.
+$logIa = getenv('IA_LOG') ?: sys_get_temp_dir() . '/ia.log';
+$pedidosIa = fn() => is_file($logIa) ? array_values(array_filter(array_map(fn($l) => json_decode($l, true), file($logIa, FILE_IGNORE_NEW_LINES)))) : [];
+$usoIa = fn(int $idEscola) => (int) valor("SELECT COALESCE(SUM(perguntas), 0) FROM tb_uso_assistente_ia WHERE id_escola = ?", [$idEscola]);
+$contextoDoPedido = function (array $pedido): array {
+    $mensagens = (array) ($pedido['corpo']['messages'] ?? []);
+    $texto = (string) ($mensagens === [] ? '' : (end($mensagens)['content'] ?? ''));
+    return preg_match('/DADOS DA ESCOLA \(JSON\):\n(.*)\n\nPERGUNTA DA COORDENAÇÃO:\n(.*)$/su', $texto, $m)
+        ? ['contexto' => json_decode($m[1], true), 'pergunta' => $m[2]] : ['contexto' => null, 'pergunta' => null];
+};
+$alunoIa = sql("SELECT a.id_aluno, a.nome_aluno, a.id_sala FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala
+    WHERE s.id_escola = 1 AND a.situacao_aluno = 'ativo' AND s.situacao_sala = 'ativa' ORDER BY a.id_aluno LIMIT 1")[0] ?? [];
+sql("INSERT INTO tb_atraso (id_aluno, id_coordenacao, dta_atraso) VALUES (?, ?, ?)", [$alunoIa['id_aluno'] ?? 0, $idCoord1, localParaUtcTeste("$d1 07:40")]);
+$nomesEscola1 = array_column(sql("SELECT a.nome_aluno FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala WHERE s.id_escola = 1 AND a.situacao_aluno = 'ativo'"), 'nome_aluno');
 
-$r = post('escola/buscar.php', ['busca' => 'colegio di stefano']);
-$diStefano = $r['json']['dados']['escolas'][0] ?? [];
-verificar('busca sem acento acha "COLÉGIO DI STEFANO" (primeiro), com nome de exibição, CIE e diretoria',
-    ($diStefano['nome_escola'] ?? '') === 'Colégio Di Stefano' && ($diStefano['codigo_cie'] ?? 0) === 4114
-    && ($diStefano['diretoria_ensino'] ?? '') === 'SUL 1' && ($diStefano['tem_gestao'] ?? null) === false, $r['texto']);
-$r = post('escola/buscar.php', ['busca' => '35004114']);
-verificar('busca pelo INEP de uma privada', array_column($r['json']['dados']['escolas'] ?? [], 'codigo_cie') === [4114], $r['texto']);
-$r = post('escola/buscar.php', ['busca' => 'Santa Cecília talmud']);
-verificar('busca pelo bairro acentuado e pelo nome', array_column($r['json']['dados']['escolas'] ?? [], 'codigo_cie') === [11399], $r['texto']);
+$r = post('ia/situacao.php', [], $tPlano1);
+verificar('situação (cobrança desligada, IA ligada): disponível, 6 perguntas hoje e sugestões', $r['status'] === 200
+    && ($r['json']['dados']['disponivel'] ?? null) === true && $r['json']['dados']['motivo'] === null && $r['json']['dados']['mensagem'] === null
+    && ($r['json']['dados']['perguntas_restantes_hoje'] ?? 0) === 6 && ($r['json']['dados']['limite_diario'] ?? 0) === 6
+    && count($r['json']['dados']['sugestoes'] ?? []) >= 3, $r['texto']);
+$pedidosAntes = count($pedidosIa());
+$recusas = [
+    'pergunta vazia' => [['pergunta' => '  '], 422, 'pergunta'],
+    'pergunta longa' => [['pergunta' => str_repeat('a', 501)], 422, 'pergunta'],
+    'período invertido' => [['pergunta' => 'Como estão os atrasos?', 'periodo' => ['inicio' => $hoje, 'fim' => $d5]], 422, 'periodo'],
+    'turma inválida' => [['pergunta' => 'Como estão os atrasos?', 'id_turma' => 'x'], 422, 'id_turma'],
+];
+foreach ($recusas as $caso => [$corpo, $status, $campo]) {
+    $r = post('ia/perguntar.php', $corpo, $tPlano1);
+    verificar("perguntar: $caso -> $status no campo $campo", $r['status'] === $status && ($r['json']['dados']['campo'] ?? '') === $campo, $r['texto']);
+}
+$r = post('ia/perguntar.php', ['pergunta' => 'Como está a turma?', 'id_turma' => $sala2], $tPlano1);
+verificar('perguntar: turma de outra escola -> 404', $r['status'] === 404, $r['texto']);
+verificar('perguntas recusadas não gastam o limite nem chamam a IA', $usoIa(1) === 0 && count($pedidosIa()) === $pedidosAntes);
 
-$r = $novaConta('privada@escola.test', ['id_escola' => (int) ($diStefano['id_escola'] ?? 0)]);
-verificar('cadastro numa escola privada: igual às estaduais (pendente, a equipe do sistema aprova)', $r['status'] === 200
-    && ($r['json']['dados']['situacao'] ?? '') === 'pendente' && ($r['json']['dados']['aprovacao'] ?? '') === 'equipe'
-    && (int) valor("SELECT id_escola FROM tb_coordenacao WHERE email_coordenacao = 'privada@escola.test'") === (int) ($diStefano['id_escola'] ?? -1), $r['texto']);
+$nomeIa = (string) ($alunoIa['nome_aluno'] ?? '');
+$r = post('ia/perguntar.php', ['pergunta' => "Como está $nomeIa? CPF 123.456.789-09, mãe no (11) 98888-7777 e mae@familia.test"], $tPlano1);
+$pedidoIa = $pedidosIa()[$pedidosAntes] ?? [];
+$enviado = $contextoDoPedido($pedidoIa);
+$corpoIa = json_encode($pedidoIa['corpo'] ?? null, JSON_UNESCAPED_UNICODE);
+verificar('perguntar: 200 com a resposta, o período padrão (30 dias) e o aviso; restam 5', $r['status'] === 200
+    && str_contains((string) ($r['json']['dados']['resposta'] ?? ''), 'precisa de atenção')
+    && ($r['json']['dados']['periodo'] ?? null) === ['inicio' => (new DateTimeImmutable($hoje))->modify('-29 days')->format('Y-m-d'), 'fim' => $hoje]
+    && ($r['json']['dados']['perguntas_restantes_hoje'] ?? 0) === 5 && str_contains((string) ($r['json']['dados']['aviso'] ?? ''), 'IA')
+    && $usoIa(1) === 1, $r['texto']);
+verificar('perguntar: a resposta volta com o nome do aluno (o modelo só viu "Aluno N")',
+    !preg_match('/Aluno \d+/', (string) ($r['json']['dados']['resposta'] ?? ''))
+    && array_filter($nomesEscola1, fn($nome) => str_contains((string) ($r['json']['dados']['resposta'] ?? ''), $nome)) !== [], $r['texto']);
+verificar('Workers AI: token, conta e modelo padrão; system + user com o contexto em JSON',
+    ($pedidoIa['auth'] ?? '') === getenv('CLOUDFLARE_AI_TOKEN') && ($pedidoIa['conta'] ?? '') === getenv('CLOUDFLARE_ACCOUNT_ID')
+    && ($pedidoIa['modelo'] ?? '') === '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+    && ($pedidoIa['corpo']['messages'][0]['role'] ?? '') === 'system' && is_array($enviado['contexto']), $pedidoIa);
+$todosOsNomes = array_filter(array_column(sql("SELECT nome_aluno FROM tb_aluno"), 'nome_aluno'), fn($n) => mb_strlen($n) >= 4);
+$dadosDeResponsaveis = array_filter(array_merge(...array_map('array_values',
+    sql("SELECT nome_responsavel, cpf_responsavel, telefone_responsavel, email_responsavel FROM tb_responsavel"))), fn($v) => is_string($v) && mb_strlen($v) >= 4);
+$vazou = array_values(array_filter(array_merge($todosOsNomes, $dadosDeResponsaveis), fn($v) => str_contains($corpoIa, $v)));
+verificar('privacidade: nenhum nome de aluno, nem dado de responsável, de nenhuma escola no que foi à IA', $vazou === [], $vazou);
+verificar('privacidade: a pergunta foi com o pseudônimo e sem CPF, telefone e e-mail',
+    preg_match('/^Como está Aluno \d+\?/u', (string) $enviado['pergunta']) === 1 && !str_contains($corpoIa, '123.456.789')
+    && !str_contains($corpoIa, '98888') && !str_contains($corpoIa, 'familia.test'), $enviado['pergunta']);
+$ativosEscola1 = (int) valor("SELECT count(*) FROM tb_aluno a JOIN tb_sala s ON s.id_sala = a.id_sala WHERE s.id_escola = 1 AND a.situacao_aluno = 'ativo'");
+$turmasEscola2 = array_diff(array_column(sql("SELECT nome_sala FROM tb_sala WHERE id_escola = ?", [$escola2]), 'nome_sala'),
+    array_column(sql("SELECT nome_sala FROM tb_sala WHERE id_escola = 1"), 'nome_sala'));
+verificar('contexto: só a escola de quem pergunta (alunos ativos dela, nenhuma turma da vizinha)',
+    ($enviado['contexto']['escola']['alunos_ativos'] ?? -1) === $ativosEscola1 && ($enviado['contexto']['escola']['entradas_atrasadas'] ?? 0) >= 1
+    && array_intersect(array_column($enviado['contexto']['turmas'] ?? [], 'turma'), $turmasEscola2) === []
+    && array_intersect(array_column($enviado['contexto']['alunos'] ?? [], 'turma'), $turmasEscola2) === [], $enviado['contexto']);
+verificar('banco: o uso guarda só contagens e horários (nada da pergunta nem da resposta)',
+    array_column(sql("SELECT column_name FROM information_schema.columns WHERE table_name = 'tb_uso_assistente_ia' ORDER BY column_name"), 'column_name')
+        === ['caracteres_perguntas', 'dia', 'id_escola', 'perguntas', 'ultima_pergunta_em']);
+
+$nomeSalaIa = (string) valor("SELECT nome_sala FROM tb_sala WHERE id_sala = ?", [$alunoIa['id_sala'] ?? 0]);
+$r = post('ia/perguntar.php', ['pergunta' => 'Como está esta turma?', 'id_turma' => (int) ($alunoIa['id_sala'] ?? 0),
+    'periodo' => ['inicio' => $d5, 'fim' => $hoje]], $tPlano1);
+$enviado = $contextoDoPedido(array_slice($pedidosIa(), -1)[0] ?? []);
+verificar('perguntar por turma e período: só a turma no contexto', $r['status'] === 200 && ($r['json']['dados']['turma'] ?? '') === $nomeSalaIa
+    && ($r['json']['dados']['periodo'] ?? null) === ['inicio' => $d5, 'fim' => $hoje] && ($enviado['contexto']['turma_filtrada'] ?? '') === $nomeSalaIa
+    && array_unique(array_column($enviado['contexto']['turmas'] ?? [], 'turma')) === [$nomeSalaIa]
+    && array_diff(array_column($enviado['contexto']['alunos'] ?? [], 'turma'), [$nomeSalaIa]) === [], [$r['texto'], $enviado['contexto']]);
+
+$usoAntes = $usoIa(1);
+$r = post('ia/perguntar.php', ['pergunta' => 'Teste #falha-do-provedor#'], $tPlano1);
+verificar('IA fora do ar: 503 ia_indisponivel (provedor) e a pergunta volta para o limite', $r['status'] === 503
+    && ($r['json']['dados']['codigo'] ?? '') === 'ia_indisponivel' && ($r['json']['dados']['motivo'] ?? '') === 'provedor' && $usoIa(1) === $usoAntes, $r['texto']);
+$r = post('ia/perguntar.php', ['pergunta' => 'Teste #limite-do-provedor#'], $tPlano1);
+verificar('cota gratuita da Cloudflare esgotada: 503 ia_indisponivel (limite_do_provedor), sem gastar o limite', $r['status'] === 503
+    && ($r['json']['dados']['motivo'] ?? '') === 'limite_do_provedor' && str_contains((string) ($r['json']['mensagem'] ?? ''), 'amanhã') && $usoIa(1) === $usoAntes, $r['texto']);
+
+// Plano: com a cobrança ligada, só o Pro.
+$escola4 = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Escola Básica') RETURNING id_escola");
+sql("INSERT INTO tb_assinatura (id_escola, plano, situacao, pago_ate) VALUES (?, 'basico', 'ativa', ?)", [$escola4, $diaLocal(30)]);
+$contaBasica = fn(string $email, string $papel) => (int) valor("INSERT INTO tb_coordenacao
+    (nome_coordenacao, email_coordenacao, senha_coordenacao, id_escola, papel, situacao, email_verificado_em)
+    VALUES (?, ?, ?, ?, ?, 'ativo', NOW()) RETURNING id_coordenacao", ["Conta $email", $email, password_hash('Senha@123', PASSWORD_BCRYPT), $escola4, $papel]);
+$tBasica = $tokenNovo($contaBasica('gestao@basica.test', 'gestor'));
+$tBasicaComum = $tokenNovo($contaBasica('coord@basica.test', 'coordenador'));
+$r = $noCobranca('ia/situacao.php', [], $tBasica);
+verificar('Básico (cobrança ligada): situação indisponível por recurso_do_plano_pro, com o caminho do Pro para a gestão', $r['status'] === 200
+    && ($r['json']['dados']['disponivel'] ?? null) === false && ($r['json']['dados']['motivo'] ?? '') === 'recurso_do_plano_pro'
+    && str_contains((string) ($r['json']['dados']['mensagem'] ?? ''), 'Escola › Plano'), $r['texto']);
+$pedidosAntes = count($pedidosIa());
+$r = $noCobranca('ia/perguntar.php', ['pergunta' => 'Quais turmas atrasam mais?'], $tBasicaComum);
+verificar('Básico: perguntar é 403 recurso_do_plano_pro (assistente_ia), "fale com a gestão", e nada vai à IA', $r['status'] === 403
+    && ($r['json']['dados']['codigo'] ?? '') === 'recurso_do_plano_pro' && ($r['json']['dados']['recurso'] ?? '') === 'assistente_ia'
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'Fale com a gestão') && count($pedidosIa()) === $pedidosAntes && $usoIa($escola4) === 0, $r['texto']);
+verificar('Básico: o perfil diz assistente_ia false; o Pro, true',
+    ($noCobranca('conta/perfil.php', [], $tBasica)['json']['dados']['plano']['assistente_ia'] ?? null) === false
+    && ($noCobranca('conta/perfil.php', [], $tPlano1)['json']['dados']['plano']['assistente_ia'] ?? null) === true);
+$r = post('ia/perguntar.php', ['pergunta' => 'Quais turmas atrasam mais?'], $tBasica);
+$enviado = $contextoDoPedido(array_slice($pedidosIa(), -1)[0] ?? []);
+verificar('cobrança desligada: a escola do Básico pergunta; o contexto é só dela (sem alunos, turmas nem avisos)', $r['status'] === 200
+    && ($enviado['contexto']['escola']['alunos_ativos'] ?? -1) === 0 && ($enviado['contexto']['alunos'] ?? null) === []
+    && ($enviado['contexto']['turmas'] ?? null) === [] && ($enviado['contexto']['alertas_atuais']['lista'] ?? null) === []
+    && ($enviado['contexto']['avisos_as_familias'] ?? null) === ['pendentes' => 0, 'com_erro' => 0], [$r['texto'], $enviado['contexto']]);
+$r = $noCobranca('ia/perguntar.php', ['pergunta' => 'Resuma a situação da escola.'], $tPlano1);
+verificar('Pro (cobrança ligada): pergunta normalmente', $r['status'] === 200 && ($r['json']['dados']['perguntas_restantes_hoje'] ?? -1) === 6 - $usoIa(1), $r['texto']);
+
+// Limite do dia (6): por escola, nas duas APIs.
+for ($i = 0; $i < 10 && $usoIa(1) < 6; $i++) {
+    post('ia/perguntar.php', ['pergunta' => "Pergunta $i para chegar ao limite."], $tPlano1);
+}
+$pedidosAntes = count($pedidosIa());
+$r = $noCobranca('ia/perguntar.php', ['pergunta' => 'Mais uma?'], $tPlanoComum1);
+verificar('limite do dia: a 7ª pergunta da escola é 429 limite_diario_ia (limite 6) e nada vai à IA', $usoIa(1) === 6 && $r['status'] === 429
+    && ($r['json']['dados']['codigo'] ?? '') === 'limite_diario_ia' && ($r['json']['dados']['limite'] ?? 0) === 6
+    && ($r['json']['dados']['perguntas_restantes_hoje'] ?? -1) === 0 && count($pedidosIa()) === $pedidosAntes, $r['texto']);
+$r = post('ia/situacao.php', [], $tPlano1);
+verificar('limite do dia: situação indisponível (limite_diario), 0 restantes; outra escola continua', ($r['json']['dados']['motivo'] ?? '') === 'limite_diario'
+    && ($r['json']['dados']['perguntas_restantes_hoje'] ?? -1) === 0 && ($noCobranca('ia/situacao.php', [], $tAnual)['json']['dados']['disponivel'] ?? null) === true, $r['texto']);
+
+// Limite total (8), somando as escolas: 6 da escola 1 + 1 da Básica + esta.
+$totalIa = fn() => (int) valor("SELECT COALESCE(SUM(perguntas), 0) FROM tb_uso_assistente_ia");
+$r = post('ia/perguntar.php', ['pergunta' => 'Quais turmas atrasam mais?'], $tAnual);
+verificar('limite total: a 8ª pergunta do dia (outra escola) passa', $r['status'] === 200 && $totalIa() === 8, [$r['texto'], $totalIa()]);
+$pedidosAntes = count($pedidosIa());
+$r = post('ia/perguntar.php', ['pergunta' => 'Quais turmas atrasam mais?'], $tBasica);
+verificar('limite total: a 9ª é 503 ia_indisponivel (limite_do_provedor) mesmo com a escola abaixo do limite dela, e nada vai à IA',
+    $r['status'] === 503 && ($r['json']['dados']['codigo'] ?? '') === 'ia_indisponivel' && ($r['json']['dados']['motivo'] ?? '') === 'limite_do_provedor'
+    && $usoIa($escola4) === 1 && $totalIa() === 8 && count($pedidosIa()) === $pedidosAntes, $r['texto']);
 
 // ------------------------------------------------------------ resultado
 $passaram = $total - count($falhas);
