@@ -113,3 +113,6 @@ services:
       # Percentual do sócio no split (padrão 50).
       - key: ASAAS_PERCENTUAL_SOCIO
         sync: false
+      # 1 = sem split: a conta da chave recebe tudo (carteira do sócio não é exigida).
+      - key: ASAAS_SEM_SPLIT
+        sync: false

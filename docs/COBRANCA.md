@@ -92,6 +92,10 @@ liberado se nada for pago; null sem data), `em_teste`, `teste_ate` (o
   pagamento livre (a escola escolhe Pix, boleto ou cartão na página do
   Asaas) e o **split** de `ASAAS_PERCENTUAL_SOCIO` (padrão 50%) para a
   carteira do sócio. A primeira cobrança vence em 3 dias.
+  Com `ASAAS_SEM_SPLIT=1` a assinatura sai sem split (a conta dona da chave
+  recebe tudo) e `ASAAS_CARTEIRA_SOCIO` deixa de ser exigida. O split só vale
+  para assinaturas criadas depois: ao religá-lo, as antigas continuam sem
+  divisão até serem refeitas.
 - O Asaas avisa cada pagamento em `pagamento/webhook.php`. O pagamento
   confirmado cobre o ciclo: até o mesmo dia do mês seguinte (mensal) ou do
   ano seguinte (anual).

@@ -1758,6 +1758,20 @@ afirmar('Asaas: assinatura mensal, forma de pagamento escolhida pela escola, val
 afirmar('Asaas: toda assinatura leva o split do sócio (50%)', count($corpoAssinatura['split']) === 1
     && $corpoAssinatura['split'][0]['walletId'] === 'carteira-do-socio' && $corpoAssinatura['split'][0]['percentualValue'] === 50.0
     && $corpoAssinatura['callback']['successUrl'] === 'https://site.test/escola?aba=plano');
+$corpoSemSplit = corpoDaAssinaturaAsaas('cus_1', 'pro', '2027-03-13', 7, null, null, 'https://site.test/');
+afirmar('Asaas: sem split (ASAAS_SEM_SPLIT=1) a assinatura vai sem o campo split', !array_key_exists('split', $corpoSemSplit)
+    && $corpoSemSplit['value'] === 450.0);
+$ambienteSplit = [getenv('ASAAS_SEM_SPLIT'), getenv('ASAAS_CARTEIRA_SOCIO'), getenv('ASAAS_API_URL'), getenv('ASAAS_API_KEY')];
+putenv('ASAAS_API_URL=https://api-sandbox.asaas.com/v3');
+putenv('ASAAS_API_KEY=chave-de-teste');
+putenv('ASAAS_CARTEIRA_SOCIO');
+putenv('ASAAS_SEM_SPLIT');
+afirmar('Asaas: sem a carteira do sócio e sem ASAAS_SEM_SPLIT, a cobrança fica sem configuração', in_array('ASAAS_CARTEIRA_SOCIO', configuracaoAsaasFaltando(), true));
+putenv('ASAAS_SEM_SPLIT=1');
+afirmar('Asaas: com ASAAS_SEM_SPLIT=1 a carteira do sócio não é exigida', configuracaoAsaasFaltando() === [] && cobrancaSemSplit());
+foreach (['ASAAS_SEM_SPLIT', 'ASAAS_CARTEIRA_SOCIO', 'ASAAS_API_URL', 'ASAAS_API_KEY'] as $i => $nome) {
+    putenv($ambienteSplit[$i] === false ? $nome : "$nome={$ambienteSplit[$i]}");
+}
 $corpoAnual = corpoDaAssinaturaAsaas('cus_1', 'basico', '2027-03-13', 7, 'carteira-do-socio', 50.0, 'https://site.test/', 'anual');
 afirmar('Asaas: assinatura anual: YEARLY, o preço anual e o mesmo split do sócio', $corpoAnual['cycle'] === 'YEARLY' && $corpoAnual['value'] === 3000.0
     && $corpoAnual['split'] === $corpoAssinatura['split'] && str_contains($corpoAnual['description'], 'anuidade'));

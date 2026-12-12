@@ -50,8 +50,8 @@ if ($idCliente === null) {
 }
 $primeiroVencimento = somarDias(hojeNaEscola(), DIAS_ATE_PRIMEIRO_VENCIMENTO);
 [$status, $criada, $erro] = chamarAsaas('POST', '/subscriptions', corpoDaAssinaturaAsaas(
-    $idCliente, $pedido['plano'], $primeiroVencimento, $idEscola, trim((string) getenv('ASAAS_CARTEIRA_SOCIO')),
-    percentualDoSocio(getenv('ASAAS_PERCENTUAL_SOCIO') ?: null), urlDoSite(), $pedido['ciclo']
+    $idCliente, $pedido['plano'], $primeiroVencimento, $idEscola, cobrancaSemSplit() ? null : trim((string) getenv('ASAAS_CARTEIRA_SOCIO')),
+    cobrancaSemSplit() ? null : percentualDoSocio(getenv('ASAAS_PERCENTUAL_SOCIO') ?: null), urlDoSite(), $pedido['ciclo']
 ));
 $idAssinatura = is_string($criada['id'] ?? null) ? $criada['id'] : null;
 if ($erro !== null || $idAssinatura === null) {
