@@ -49,10 +49,17 @@ if ($idCliente === null) {
     falharComAssinaturaTravada($conexao, $idEscola, $erro, $http, ['codigo' => $codigo]);
 }
 $primeiroVencimento = somarDias(hojeNaEscola(), DIAS_ATE_PRIMEIRO_VENCIMENTO);
-[$status, $criada, $erro] = chamarAsaas('POST', '/subscriptions', corpoDaAssinaturaAsaas(
-    $idCliente, $pedido['plano'], $primeiroVencimento, $idEscola, trim((string) getenv('ASAAS_CARTEIRA_SOCIO')),
-    percentualDoSocio(getenv('ASAAS_PERCENTUAL_SOCIO') ?: null), urlDoSite(), $pedido['ciclo']
-));
+$corpoAssinatura = corpoDaAssinaturaAsaas(
+    $idCliente, $pedido['plano'], $primeiroVencimento, $idEscola, cobrancaSemSplit() ? null : trim((string) getenv('ASAAS_CARTEIRA_SOCIO')),
+    cobrancaSemSplit() ? null : percentualDoSocio(getenv('ASAAS_PERCENTUAL_SOCIO') ?: null), urlDoSite(), $pedido['ciclo']
+);
+[$status, $criada, $erro] = chamarAsaas('POST', '/subscriptions', $corpoAssinatura);
+if ($erro !== null && recusaPeloCallbackAsaas($status, $criada)) {
+    // Sem o domínio do site cadastrado na conta do Asaas: assina sem a volta automática ao site.
+    error_log('[BioFrequenciaApi] Asaas recusou o callback (domínio do site não cadastrado na conta): assinatura criada sem ele.');
+    unset($corpoAssinatura['callback']);
+    [$status, $criada, $erro] = chamarAsaas('POST', '/subscriptions', $corpoAssinatura);
+}
 $idAssinatura = is_string($criada['id'] ?? null) ? $criada['id'] : null;
 if ($erro !== null || $idAssinatura === null) {
     [$http, $codigo] = respostaDaFalhaAsaas($status);

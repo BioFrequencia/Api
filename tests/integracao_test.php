@@ -356,6 +356,7 @@ $pdo->exec("UPDATE tb_escola SET codigo_cie = NULL WHERE id_escola = 1");
 @unlink($logEmail);
 @unlink($logAsaas);
 @unlink($estadoAsaas);
+@unlink(getenv('IA_LOG') ?: sys_get_temp_dir() . '/ia.log');
 $escola2 = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Escola Vizinha') RETURNING id_escola");
 $sala1 = (int) valor("INSERT INTO tb_sala (nome_sala, periodo_sala, id_escola) VALUES ('1A', 'Matutino', 1) RETURNING id_sala");
 $sala1b = (int) valor("INSERT INTO tb_sala (nome_sala, periodo_sala, id_escola) VALUES ('1B', 'Vespertino', 1) RETURNING id_sala");

@@ -113,3 +113,22 @@ services:
       # Percentual do sócio no split (padrão 50).
       - key: ASAAS_PERCENTUAL_SOCIO
         sync: false
+      # 1 = sem split: a conta da chave recebe tudo (carteira do sócio não é exigida).
+      - key: ASAAS_SEM_SPLIT
+        sync: false
+      # Assistente com IA (plano Pro, docs/IA.md). IA_ATIVA=1 liga; a conta
+      # e o token (só com a permissão Workers AI) vêm da Cloudflare.
+      - key: IA_ATIVA
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_AI_TOKEN
+        sync: false
+      # Perguntas por escola por dia (padrão 15), por dia somando todas as
+      # escolas (padrão 40) e o modelo (padrão no código).
+      - key: IA_LIMITE_DIARIO
+        sync: false
+      - key: IA_LIMITE_DIARIO_TOTAL
+        sync: false
+      - key: IA_MODELO
+        sync: false

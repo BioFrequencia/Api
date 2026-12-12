@@ -8,7 +8,8 @@
  *        ativas na equipe.
  *   Pro    (R$ 450/mês ou R$ 4.500/ano)  tudo do Básico + envio AUTOMÁTICO
  *        por e-mail e WhatsApp (cada registro, alertas, resumo semanal ou
- *        mensal), o software desktop para Windows e até 15 contas ativas.
+ *        mensal), o software desktop para Windows, o Assistente com IA para
+ *        relatórios (helpers/assistenteIa.php) e até 15 contas ativas.
  *
  * Preço e o que cada plano libera ficam aqui, no código: mudar é um deploy
  * revisado. O banco (tb_assinatura) diz só em que situação a escola está.
@@ -38,22 +39,22 @@ const PLANOS = [
             'Avisos às famílias enviados pela equipe com um clique',
             'Até 5 contas na equipe',
         ],
-        'recursos' => ['envio_automatico' => false, 'software_desktop' => false],
+        'recursos' => ['envio_automatico' => false, 'software_desktop' => false, 'assistente_ia' => false],
     ],
     'pro' => [
         'nome' => 'Pro',
         'preco_mensal' => 450.00,
         'preco_anual' => 4500.00,
         'limite_contas' => 15,
-        'descricao' => 'Tudo do Básico, e os avisos saem sozinhos por e-mail e WhatsApp, com o software desktop para Windows.',
+        'descricao' => 'Tudo do Básico, e os avisos saem sozinhos por e-mail e WhatsApp, com o software desktop para Windows e o assistente com IA para relatórios.',
         'textos' => [
             'Tudo do Básico',
             'Envio automático de e-mail e WhatsApp às famílias: cada registro, alertas e resumo semanal ou mensal',
             'Software desktop para Windows',
             'Até 15 contas na equipe',
-            'Assistente com IA (em breve)',
+            'Assistente com IA para relatórios',
         ],
-        'recursos' => ['envio_automatico' => true, 'software_desktop' => true],
+        'recursos' => ['envio_automatico' => true, 'software_desktop' => true, 'assistente_ia' => true],
     ],
 ];
 
@@ -163,7 +164,7 @@ function limiteDeContasDoPlano(string $plano): int {
  *  - troca do Pro para o Básico pedida: o Pro vale até o fim do período pago;
  *  - o resto (sem assinatura, aguardando o primeiro pagamento, Básico): Básico.
  *
- * @return array{plano_efetivo: string, recursos: array{envio_automatico: bool, software_desktop: bool}, em_carencia: bool,
+ * @return array{plano_efetivo: string, recursos: array{envio_automatico: bool, software_desktop: bool, assistente_ia: bool}, em_carencia: bool,
  *               carencia_ate: ?string, motivo_envio_manual: ?array{codigo: string, texto: string}}
  */
 function direitosDaEscola(?array $assinatura, bool $cobrancaAtiva, string $hoje): array {

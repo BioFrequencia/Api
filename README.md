@@ -151,7 +151,7 @@ lá as variáveis usadas. Para rodar na sua máquina, com um Postgres de
 teste e a API no ar:
 
 ```bash
-php -S 127.0.0.1:8099 tests/mock_provedores.php &   # WhatsApp, e-mail e Asaas falsos
+php -S 127.0.0.1:8099 tests/mock_provedores.php &   # WhatsApp, e-mail, Asaas e Workers AI falsos
 BANCO_DE_TESTE=1 API_URL=http://127.0.0.1:8080 API_COBRANCA_URL=http://127.0.0.1:8081 DB_NAME=biofrequencia_teste \
   JWT_SECRET_KEY=... SITE_URL=https://site-teste.example CORS_ORIGENS=https://site-teste.example \
   EMAIL_API_TOKEN=... ASAAS_API_URL=http://127.0.0.1:8099/asaas/v3 ASAAS_API_KEY='$aact_teste' \
@@ -160,8 +160,11 @@ BANCO_DE_TESTE=1 API_URL=http://127.0.0.1:8080 API_COBRANCA_URL=http://127.0.0.1
 
 A seção "Planos e cobrança" precisa da mesma API rodando uma segunda vez,
 com `COBRANCA_ATIVA=1` e `DIAS_DE_TESTE=14`, no mesmo banco (`API_COBRANCA_URL`), e das
-variáveis `ASAAS_*` apontando para o Asaas falso. O jeito mais simples é o
-Docker:
+variáveis `ASAAS_*` apontando para o Asaas falso. A do assistente com IA
+precisa das duas APIs com `IA_ATIVA=1`, `IA_LIMITE_DIARIO=6`, `IA_LIMITE_DIARIO_TOTAL=8`,
+`IA_API_URL=http://127.0.0.1:8099/cloudflare/client/v4` e
+`CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_AI_TOKEN` de teste (os mesmos no teste,
+com `IA_LOG`). O jeito mais simples é o Docker:
 
 ```bash
 docker compose -f docker-compose.teste.yml up -d --build --wait api api-cobranca provedores-falsos
@@ -190,6 +193,7 @@ publico/          o que o site público chama sem login: formulário de contato
 conta/            minha conta: perfil, senha, preferências, dispositivos conectados,
                   confirmação do e-mail (link do cadastro e da troca de e-mail)
 suporte/          chamados de suporte abertos pela coordenação
+ia/               Assistente BioFrequência: perguntas sobre os dados da escola (plano Pro, docs/IA.md)
 helpers/          validação, respostas, calendário escolar, indicadores, alertas e avisos
 database/         conexão PDO, migrações SQL e o catálogo de escolas (dados/escolas-sp.csv)
 config/           configuração (config.php é local, não versionado)
@@ -416,6 +420,12 @@ a variável para simular redes diferentes.
 | `ASAAS_WEBHOOK_TOKEN` | com a cobrança | Token (32+ caracteres aleatórios) que o Asaas manda no cabeçalho `asaas-access-token` dos avisos em `pagamento/webhook.php`. Sem ele, o webhook responde 503. |
 | `ASAAS_CARTEIRA_SOCIO` | com a cobrança | `walletId` da conta Asaas do sócio, que recebe o split de cada mensalidade. |
 | `ASAAS_PERCENTUAL_SOCIO` | não | Percentual do split para o sócio (padrão 50). |
+| `IA_ATIVA` | não | `1` liga o Assistente BioFrequência (IA para relatórios, plano Pro): `ia/situacao.php` e `ia/perguntar.php`. Desligada (padrão), o assistente responde 503 `ia_indisponivel`. Ver `docs/IA.md`. |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_TOKEN` | com a IA | Conta da Cloudflare e token **só com a permissão Workers AI** (provedor do assistente, com cota diária gratuita e sem treino com os dados). O token fica só no painel do Render. |
+| `IA_MODELO` | não | Modelo do Workers AI (padrão `@cf/meta/llama-3.3-70b-instruct-fp8-fast`). |
+| `IA_LIMITE_DIARIO` | não | Perguntas ao assistente por escola por dia (padrão 15). |
+| `IA_LIMITE_DIARIO_TOTAL` | não | Perguntas ao assistente por dia somando todas as escolas (padrão 40), para não passar da cota gratuita do Workers AI. |
+| `IA_API_URL` | **só nos testes** | Aponta o assistente para o Workers AI falso de `tests/mock_provedores.php`. |
 | `PROVEDORES_FALSOS_URL` | **só nos testes** | Manda as chamadas dos canais próprios das escolas (Brevo, Resend, Meta) para o servidor falso `tests/mock_provedores.php`. Nunca defina em produção: o diagnóstico do envio acusa como erro. |
 
 Cada escola também pode ter o **próprio e-mail e WhatsApp** (migração 015),
