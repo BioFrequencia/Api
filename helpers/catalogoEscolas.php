@@ -16,6 +16,10 @@ require_once __DIR__ . '/sessao.php';
  * A importação nunca apaga nada: insere as escolas novas, atualiza os
  * dados oficiais (endereço, diretoria...) das que já existem e mantém o
  * nome que cada escola já usa no sistema.
+ *
+ * As escolas privadas da cidade de São Paulo (rede 'PRIVADA', com código
+ * CIE e INEP da SEDUC) entram pela migração 021, no mesmo formato; o
+ * importador não mexe nelas.
  */
 
 const VERSAO_CATALOGO_ESCOLAS = 'SEDUC-SP 08/2026';
@@ -33,6 +37,7 @@ const COLUNAS_CATALOGO = [
 /** Siglas e números romanos que ficam em maiúsculas no nome de exibição. */
 const SIGLAS_NOME_ESCOLA = [
     'EE', 'EMEF', 'EMEI', 'CEL', 'EPF', 'CIP', 'CI', 'CEEJA', 'CIEJA', 'ETEC', 'CEU', 'SESI', 'CAIC', 'APAE',
+    'CEI', 'EEI', 'SENAI', 'SENAC',
     'II', 'III', 'IV', 'VI', 'VII', 'VIII', 'IX', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXIII',
 ];
 const PALAVRAS_MINUSCULAS_NOME = ['DE', 'DA', 'DO', 'DAS', 'DOS', 'E', 'EM', 'NA', 'NO', 'NAS', 'NOS', 'A', 'O', 'AS', 'OS', 'AO', 'AOS', 'COM'];
@@ -50,6 +55,19 @@ function normalizarTextoBusca(string $texto): string {
     ]);
     $texto = preg_replace('/[^A-Z0-9 ]+/', ' ', $texto);
     return trim(preg_replace('/\s+/', ' ', $texto));
+}
+
+/** Letras acentuadas e o que normalizarTextoBusca() faz de cada uma (para o SQL). */
+const ACENTOS_BUSCA = 'ÁÀÂÃÄÉÊÈËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑáàâãäéêèëíìîïóòôõöúùûüçñºª';
+const SEM_ACENTOS_BUSCA = 'AAAAAEEEEIIIIOOOOOUUUUCNAAAAAEEEEIIIIOOOOOUUUUCNOA';
+
+/**
+ * A coluna em maiúsculas e sem acento, para comparar com um termo de
+ * normalizarTextoBusca(): os nomes da SEDUC vêm ora com acento ("COLÉGIO"),
+ * ora sem.
+ */
+function colunaSemAcento(string $coluna): string {
+    return "translate(upper($coluna), '" . ACENTOS_BUSCA . "', '" . SEM_ACENTOS_BUSCA . "')";
 }
 
 /**

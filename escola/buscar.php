@@ -8,8 +8,8 @@ require_once __DIR__ . '/../helpers/catalogoEscolas.php';
 /**
  * Busca no catálogo de escolas, para o cadastro de conta - sem login,
  * porque quem está se cadastrando ainda não tem conta. Só o catálogo
- * oficial (dados públicos da SEDUC): escola criada à mão por outra conta
- * não aparece.
+ * oficial (dados públicos da SEDUC: as estaduais e as privadas da cidade
+ * de São Paulo): escola criada à mão por outra conta não aparece.
  *
  *   { busca: "maria nilde" | "são bernardo centro" | "11808" }
  *
@@ -28,15 +28,16 @@ if (mb_strlen($busca) < 3) {
     enviarErro("Digite pelo menos 3 letras do nome da escola ou do município.", 422);
 }
 
+$nomeOficial = colunaSemAcento('e.nome_oficial');
 $condicoes = [];
 $parametros = [];
 foreach (array_slice(explode(' ', $busca), 0, 6) as $termo) {
     $parecido = "%$termo%";
     if (ctype_digit($termo)) {
-        $condicoes[] = "(e.codigo_cie::text = ? OR e.codigo_inep = ? OR e.nome_oficial LIKE ?)";
+        $condicoes[] = "(e.codigo_cie::text = ? OR e.codigo_inep = ? OR $nomeOficial LIKE ?)";
         array_push($parametros, $termo, $termo, $parecido);
     } else {
-        $condicoes[] = "(e.nome_oficial LIKE ? OR e.municipio LIKE ? OR e.bairro LIKE ?)";
+        $condicoes[] = "($nomeOficial LIKE ? OR " . colunaSemAcento('e.municipio') . " LIKE ? OR " . colunaSemAcento('e.bairro') . " LIKE ?)";
         array_push($parametros, $parecido, $parecido, $parecido);
     }
 }
@@ -51,7 +52,7 @@ try {
                ) AS tem_gestao
         FROM tb_escola e
         WHERE e.codigo_cie IS NOT NULL AND " . implode(' AND ', $condicoes) . "
-        ORDER BY (e.nome_oficial LIKE ?) DESC, e.nome_oficial, e.municipio
+        ORDER BY ($nomeOficial LIKE ?) DESC, e.nome_oficial, e.municipio
         LIMIT 20
     ");
     $stmt->execute([...$parametros, "%$busca%"]);
