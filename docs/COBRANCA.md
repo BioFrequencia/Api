@@ -140,6 +140,10 @@ liberado se nada for pago; null sem data), `em_teste`, `teste_ate` (o
    uma escola de teste.
 5. **Chave de API.** Na conta que recebe: Integrações › Chaves de API. Ela
    começa com `$aact_`. Guarde em `ASAAS_API_KEY` no Render (nunca no Git).
+   Na mesma conta, cadastre o site (o domínio de `SITE_URL`) em Minha Conta ›
+   Informações: é para lá que a página de pagamento volta depois de pago
+   (`callback`). Sem o domínio cadastrado o Asaas recusa o `callback`, e a
+   API cria a assinatura sem ele (a escola só não volta sozinha ao site).
 6. **Webhook.** Gere um token aleatório de 32 caracteres ou mais e guarde em
    `ASAAS_WEBHOOK_TOKEN`. No Asaas, em Integrações › Webhooks, crie um com:
    - URL: `https://<endereço da API>/pagamento/webhook.php`;

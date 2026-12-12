@@ -174,6 +174,28 @@ function motivoDaFalhaAsaas(int $status, ?string $resposta): string {
 }
 
 /**
+ * Se o Asaas recusou o callback da assinatura: o endereço de volta ao site
+ * tem de ser do domínio cadastrado em Minha Conta › Informações, e a conta
+ * sem domínio recusa toda assinatura com callback (400 "invalid_object",
+ * "Não há nenhum domínio configurado em sua conta..."). O código do erro é
+ * genérico: vale o texto. Função pura.
+ */
+function recusaPeloCallbackAsaas(int $status, ?array $resposta): bool {
+    if ($status !== 400) {
+        return false;
+    }
+    foreach ((array) ($resposta['errors'] ?? []) as $erro) {
+        $texto = mb_strtolower((string) ($erro['description'] ?? ''));
+        foreach (['domínio', 'dominio', 'callback', 'successurl'] as $trecho) {
+            if (str_contains($texto, $trecho)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
  * Uma chamada à API do Asaas. Para o log vai só o método, o caminho e o
  * código HTTP (a resposta pode ter CPF/CNPJ e e-mail).
  *

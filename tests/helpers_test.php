@@ -1787,7 +1787,12 @@ afirmar('Asaas: percentual do sócio (padrão 50; vírgula aceita; fora de 0-100
 afirmar('Asaas: a recusa vem em português, com a explicação do Asaas',
     motivoDaFalhaAsaas(400, '{"errors":[{"code":"invalid_cpfCnpj","description":"O CPF/CNPJ informado é inválido."}]}') === 'O Asaas recusou: O CPF/CNPJ informado é inválido.'
     && str_contains(motivoDaFalhaAsaas(0, null), 'não respondeu') && str_contains(motivoDaFalhaAsaas(401, '{}'), 'chave'));
-afirmar('Asaas: 400 vira 422 (dado recusado); o resto 502', respostaDaFalhaAsaas(400) === [422, 'asaas_recusou'] && respostaDaFalhaAsaas(503) === [502, 'asaas_indisponivel']);
+afirmar('Asaas: recusa do callback (conta sem o domínio do site) é reconhecida; outras recusas não',
+    recusaPeloCallbackAsaas(400, ['errors' => [['code' => 'invalid_object',
+        'description' => 'Não há nenhum domínio configurado em sua conta. Cadastre um site em Minha Conta na aba Informações.']]])
+    && !recusaPeloCallbackAsaas(400, ['errors' => [['code' => 'invalid_cpfCnpj', 'description' => 'O CPF/CNPJ informado é inválido.']]])
+    && !recusaPeloCallbackAsaas(401, ['errors' => [['description' => 'domínio']]]) && !recusaPeloCallbackAsaas(400, null));
+afirmar('Asaas: 400 vira 422 (dado recusado); o resto 502',respostaDaFalhaAsaas(400) === [422, 'asaas_recusou'] && respostaDaFalhaAsaas(503) === [502, 'asaas_indisponivel']);
 afirmar('Asaas: a referência da escola', referenciaDaEscola(12) === 'escola:12' && escolaDaReferencia('escola:12') === 12
     && escolaDaReferencia('escola:x') === null && escolaDaReferencia(null) === null);
 afirmar('Asaas: a cobrança em aberto mais antiga', (cobrancaMaisAntiga([['id' => 'b', 'dueDate' => '2027-04-10'], ['id' => 'a', 'dueDate' => '2027-03-10', 'invoiceUrl' => 'u']])['id'] ?? '') === 'a'
@@ -1847,6 +1852,9 @@ $estornada = assinaturaDepoisDoEvento($regularizada, 'estornado', ['id' => 'pay_
 afirmar('evento: estorno tira o mês do período pago e deixa em atraso', $estornada['situacao'] === 'em_atraso' && $estornada['pago_ate'] === '2027-04-13');
 $encerrada = assinaturaDepoisDoEvento($criada, 'assinatura_encerrada', []);
 afirmar('evento: assinatura removida no Asaas = cancelada, sem link', $encerrada['situacao'] === 'cancelada' && $encerrada['link_pagamento'] === null);
+$pagaDepoisDeCancelar = assinaturaDepoisDoEvento(['situacao' => 'cancelada'] + $paga, 'pago', ['id' => 'pay_1', 'dueDate' => '2027-03-13', 'value' => 500.0]);
+afirmar('evento: pagamento avisado depois do cancelamento (ex.: PAYMENT_RECEIVED do cartão) não reativa a assinatura',
+    $pagaDepoisDeCancelar['situacao'] === 'cancelada' && $pagaDepoisDeCancelar['pago_ate'] === '2027-04-13' && !temAssinaturaViva($pagaDepoisDeCancelar + ['asaas_assinatura_id' => 'sub_1']));
 $cortesia = ['situacao' => 'cortesia'] + $inicio;
 afirmar('evento: nenhum aviso do Asaas tira a cortesia', assinaturaDepoisDoEvento($cortesia, 'atrasado', ['id' => 'p', 'dueDate' => '2027-03-01'])['situacao'] === 'cortesia'
     && assinaturaDepoisDoEvento($cortesia, 'assinatura_encerrada', [])['situacao'] === 'cortesia'
