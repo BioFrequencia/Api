@@ -3739,6 +3739,56 @@ verificar('Pro com 15 contas ativas: aprovar a 16ª é 409 limite_de_contas (lim
     && ($r['json']['dados']['codigo'] ?? '') === 'limite_de_contas' && ($r['json']['dados']['limite'] ?? 0) === 15
     && ($r['json']['dados']['em_uso'] ?? 0) === 15 && $situacaoDaConta($idPendente2Anual) === 'pendente', $r['texto']);
 
+// ------------------------------------------------------------ escolas privadas
+// O preparo apagou as escolas que a migração 021 inseriu; ela roda de novo
+// aqui, com duas escolas que já usam um código de privada (CIE ou INEP) e
+// escolas cadastradas à mão com o nome de uma privada.
+secao('Catálogo: escolas privadas da cidade de São Paulo (migração 021)');
+$sqlPrivadas = (string) file_get_contents($raizDoCodigo . '/database/migrations/021_escolas_privadas_sp.sql');
+$contarEscolas = fn(string $condicao, array $parametros = []) => (int) valor("SELECT count(*) FROM tb_escola WHERE $condicao", $parametros);
+$estaduaisAntes = $contarEscolas("rede = 'ESTADUAL - SE'");
+$jaComInep = (int) valor("INSERT INTO tb_escola (nome_escola, codigo_inep) VALUES ('Talmud Tora (cadastro anterior)', '35118898') RETURNING id_escola");
+$jaComCie = (int) valor("INSERT INTO tb_escola (nome_escola, codigo_cie) VALUES ('Bandeirantes (cadastro anterior)', 104985) RETURNING id_escola");
+$miguilimManual = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Miguilim - Escola') RETURNING id_escola");
+$genesisManual = array_map(fn($nome) => (int) valor("INSERT INTO tb_escola (nome_escola) VALUES (?) RETURNING id_escola", [$nome]),
+    ['Genesis Educandário', 'GENESIS EDUCANDARIO']);
+// "CENTRO DE EDUCACAO INFANTIL FUTURO FELIZ" é o nome de duas privadas.
+$futuroFelizManual = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Centro de Educação Infantil Futuro Feliz') RETURNING id_escola");
+$ultimaAntes = (int) valor("SELECT max(id_escola) FROM tb_escola");
+$pdo->exec($sqlPrivadas);
+verificar('migração 021: 4.411 privadas menos as 2 cujo código já existia', $contarEscolas("rede = 'PRIVADA'") === 4409
+    && $contarEscolas("rede = 'PRIVADA' AND (municipio <> 'SAO PAULO' OR codigo_ibge <> 3550308 OR diretoria_ensino IS NULL OR codigo_cie IS NULL)") === 0);
+verificar('escola cadastrada à mão com o nome de UMA privada vira ela (códigos e dados oficiais, mesmo nome e id), sem duplicar',
+    array_map('intval', array_column(sql("SELECT id_escola FROM tb_escola WHERE rede = 'PRIVADA' AND id_escola <= ?", [$ultimaAntes]), 'id_escola')) === [$miguilimManual]
+    && valor("SELECT nome_escola || '|' || codigo_cie || '|' || codigo_inep || '|' || bairro FROM tb_escola WHERE id_escola = ?", [$miguilimManual])
+        === 'Miguilim - Escola|814234|35814234|VILA MARIANA'
+    && $contarEscolas('codigo_cie = 814234') === 1);
+verificar('nome que bate com mais de uma escola (à mão ou no catálogo) não é vinculado',
+    $contarEscolas('id_escola IN (?, ?, ?) AND codigo_cie IS NULL', [...$genesisManual, $futuroFelizManual]) === 3
+    && $contarEscolas('codigo_cie = 813837') === 1 && $contarEscolas("codigo_cie IN (4222, 4782)") === 2);
+$pdo->exec($sqlPrivadas);
+verificar('migração 021 de novo: não duplica nada', $contarEscolas("rede = 'PRIVADA'") === 4409
+    && $contarEscolas("codigo_inep = '35118898'") === 1 && $contarEscolas('codigo_cie = 104985') === 1);
+verificar('escola que já tinha o código fica como estava, e as estaduais não mudam',
+    valor("SELECT nome_escola || '|' || COALESCE(rede, '-') FROM tb_escola WHERE id_escola = ?", [$jaComInep]) === 'Talmud Tora (cadastro anterior)|-'
+    && valor("SELECT nome_escola || '|' || COALESCE(rede, '-') FROM tb_escola WHERE id_escola = ?", [$jaComCie]) === 'Bandeirantes (cadastro anterior)|-'
+    && $contarEscolas("rede = 'ESTADUAL - SE'") === $estaduaisAntes);
+
+$r = post('escola/buscar.php', ['busca' => 'colegio di stefano']);
+$diStefano = $r['json']['dados']['escolas'][0] ?? [];
+verificar('busca sem acento acha "COLÉGIO DI STEFANO" (primeiro), com nome de exibição, CIE e diretoria',
+    ($diStefano['nome_escola'] ?? '') === 'Colégio Di Stefano' && ($diStefano['codigo_cie'] ?? 0) === 4114
+    && ($diStefano['diretoria_ensino'] ?? '') === 'SUL 1' && ($diStefano['tem_gestao'] ?? null) === false, $r['texto']);
+$r = post('escola/buscar.php', ['busca' => '35004114']);
+verificar('busca pelo INEP de uma privada', array_column($r['json']['dados']['escolas'] ?? [], 'codigo_cie') === [4114], $r['texto']);
+$r = post('escola/buscar.php', ['busca' => 'Santa Cecília talmud']);
+verificar('busca pelo bairro acentuado e pelo nome', array_column($r['json']['dados']['escolas'] ?? [], 'codigo_cie') === [11399], $r['texto']);
+
+$r = $novaConta('privada@escola.test', ['id_escola' => (int) ($diStefano['id_escola'] ?? 0)]);
+verificar('cadastro numa escola privada: igual às estaduais (pendente, a equipe do sistema aprova)', $r['status'] === 200
+    && ($r['json']['dados']['situacao'] ?? '') === 'pendente' && ($r['json']['dados']['aprovacao'] ?? '') === 'equipe'
+    && (int) valor("SELECT id_escola FROM tb_coordenacao WHERE email_coordenacao = 'privada@escola.test'") === (int) ($diStefano['id_escola'] ?? -1), $r['texto']);
+
 // ------------------------------------------------------------ resultado
 $passaram = $total - count($falhas);
 echo "\nResultado: $passaram/$total verificações passaram.\n";
