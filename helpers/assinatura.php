@@ -102,7 +102,9 @@ function assinaturaDepoisDoEvento(array $a, string $acao, array $cobranca): arra
                 $cobre = periodoSeguinte($vencimento, $a['ciclo'] ?? 'mensal');
                 $a['pago_ate'] = ($a['pago_ate'] ?? null) !== null && $a['pago_ate'] > $cobre ? $a['pago_ate'] : $cobre;
             }
-            if (!$cortesia) {
+            // Cancelada continua cancelada: a assinatura já saiu do Asaas, e o aviso que chega
+            // depois (o PAYMENT_RECEIVED do cartão vem ~30 dias após o CONFIRMED) só estende o período pago.
+            if (!$cortesia && $a['situacao'] !== 'cancelada') {
                 $a['situacao'] = 'ativa';
             }
             $a['em_atraso_desde'] = null;
