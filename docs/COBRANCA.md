@@ -5,12 +5,12 @@ Cada **escola** tem um plano, e **os dois são pagos**:
 | Plano | Mensal | Anual | O que tem |
 | --- | --- | --- | --- |
 | Básico | R$ 300,00 | R$ 3.000,00 | O sistema completo pelo site e pelo tablet. Os avisos às famílias ficam prontos em Notificações e a equipe envia com um clique: link `wa.me` para o WhatsApp e link `mailto:` para o e-mail. **Até 5 contas ativas** na equipe (gestão + coordenação). |
-| Pro | R$ 450,00 | R$ 4.500,00 | Tudo do Básico **e** o envio automático por e-mail e WhatsApp (cada registro, alertas, resumo semanal/mensal às famílias, mensagens da coordenação), o **software desktop para Windows** e **até 15 contas ativas**. "Assistente com IA (em breve)" aparece só como texto. |
+| Pro | R$ 450,00 | R$ 4.500,00 | Tudo do Básico **e** o envio automático por e-mail e WhatsApp (cada registro, alertas, resumo semanal/mensal às famílias, mensagens da coordenação), o **software desktop para Windows**, o **Assistente com IA para relatórios** (`docs/IA.md`) e **até 15 contas ativas**. |
 
 Preços, textos, recursos e limites ficam em `PLANOS` (`helpers/plano.php`);
 `assinatura/situacao.php` devolve em `planos[]`: `preco_mensal`,
 `preco_anual`, `preco_texto`, `preco_anual_texto`, `limite_contas`,
-`textos`, `recursos` (`envio_automatico`, `software_desktop`). Site e
+`textos`, `recursos` (`envio_automatico`, `software_desktop`, `assistente_ia`). Site e
 desktop montam a tela a partir daí.
 
 O Básico nunca manda nada sozinho, nem com o canal próprio da escola
