@@ -73,6 +73,9 @@ function configuracaoAsaasFaltando(): array {
     if (chaveAsaasNormalizada(getenv('ASAAS_API_KEY') ?: null) === null) {
         $faltando[] = 'ASAAS_API_KEY';
     }
+    if (cobrancaSemSplit()) {
+        return $faltando;
+    }
     if (trim((string) getenv('ASAAS_CARTEIRA_SOCIO')) === '') {
         $faltando[] = 'ASAAS_CARTEIRA_SOCIO';
     }
@@ -80,6 +83,14 @@ function configuracaoAsaasFaltando(): array {
         $faltando[] = 'ASAAS_PERCENTUAL_SOCIO';
     }
     return $faltando;
+}
+
+/**
+ * ASAAS_SEM_SPLIT=1 desliga a divisão de propósito (só uma conta recebe tudo).
+ * Precisa ser explícito: esquecer a carteira do sócio continua bloqueando a cobrança.
+ */
+function cobrancaSemSplit(): bool {
+    return trim((string) getenv('ASAAS_SEM_SPLIT')) === '1';
 }
 
 /** O split de toda mensalidade: a parte do sócio. Função pura. */
@@ -100,9 +111,9 @@ function descricaoDaMensalidade(string $plano, string $ciclo = 'mensal'): string
  * Pix, boleto ou cartão na página da cobrança. cycle: MONTHLY (mensal) ou
  * YEARLY (anual), com o preço do plano no ciclo. Função pura.
  */
-function corpoDaAssinaturaAsaas(string $idCliente, string $plano, string $primeiroVencimento, int $idEscola, string $carteira, float $percentual,
+function corpoDaAssinaturaAsaas(string $idCliente, string $plano, string $primeiroVencimento, int $idEscola, ?string $carteira, ?float $percentual,
                                 string $urlSite, string $ciclo = 'mensal'): array {
-    return [
+    $corpo = [
         'customer' => $idCliente,
         'billingType' => 'UNDEFINED',
         'value' => precoDoPlano($plano, $ciclo),
@@ -110,9 +121,12 @@ function corpoDaAssinaturaAsaas(string $idCliente, string $plano, string $primei
         'cycle' => CICLOS[$ciclo]['asaas'],
         'description' => descricaoDaMensalidade($plano, $ciclo),
         'externalReference' => referenciaDaEscola($idEscola),
-        'split' => splitDoSocio($carteira, $percentual),
         'callback' => ['successUrl' => rtrim($urlSite, '/') . '/escola?aba=plano', 'autoRedirect' => true],
     ];
+    if ($carteira !== null && $percentual !== null) {
+        $corpo['split'] = splitDoSocio($carteira, $percentual);
+    }
+    return $corpo;
 }
 
 /**
@@ -157,6 +171,28 @@ function motivoDaFalhaAsaas(int $status, ?string $resposta): string {
     }
     $detalhe = mb_substr(implode(' ', $descricoes), 0, 250);
     return $detalhe !== '' ? "O Asaas recusou: $detalhe" : "O Asaas recusou o pedido (HTTP $status). Tente de novo mais tarde.";
+}
+
+/**
+ * Se o Asaas recusou o callback da assinatura: o endereço de volta ao site
+ * tem de ser do domínio cadastrado em Minha Conta › Informações, e a conta
+ * sem domínio recusa toda assinatura com callback (400 "invalid_object",
+ * "Não há nenhum domínio configurado em sua conta..."). O código do erro é
+ * genérico: vale o texto. Função pura.
+ */
+function recusaPeloCallbackAsaas(int $status, ?array $resposta): bool {
+    if ($status !== 400) {
+        return false;
+    }
+    foreach ((array) ($resposta['errors'] ?? []) as $erro) {
+        $texto = mb_strtolower((string) ($erro['description'] ?? ''));
+        foreach (['domínio', 'dominio', 'callback', 'successurl'] as $trecho) {
+            if (str_contains($texto, $trecho)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 /**

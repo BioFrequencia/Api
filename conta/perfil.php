@@ -15,7 +15,7 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * onde levar quem entrou e mostrarem o selo e os avisos sem outra chamada
  * (os detalhes em assinatura/situacao.php):
  *   { cobranca_ativa, plano_efetivo, situacao, ciclo, envio_automatico,
- *     software_desktop, limite_contas,
+ *     software_desktop, assistente_ia, limite_contas,
  *     acesso: "liberado"|"bloqueado", motivo_acesso, mensagem_acesso,
  *     acesso_ate, em_teste, teste_ate, dias_restantes_teste,
  *     em_carencia, carencia_ate, link_pagamento, pode_gerenciar }
@@ -39,6 +39,7 @@ try {
         'ciclo' => $plano['ciclo'],
         'envio_automatico' => $plano['recursos']['envio_automatico'],
         'software_desktop' => $plano['recursos']['software_desktop'],
+        'assistente_ia' => $plano['recursos']['assistente_ia'],
         'limite_contas' => $plano['limite_contas'],
         'acesso' => $plano['acesso'],
         'motivo_acesso' => $plano['motivo_acesso'],

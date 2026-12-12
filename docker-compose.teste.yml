@@ -1,7 +1,7 @@
 # Testes de integração com Docker, iguais aos do CI (.github/workflows/
 # api.yml, job "docker"): banco PostgreSQL 17 descartável (some ao parar),
 # migrações aplicadas duas vezes, a imagem real da API (Apache +
-# .htaccess) e provedores falsos de WhatsApp, e-mail e Asaas. Nenhum
+# .htaccess) e provedores falsos de WhatsApp, e-mail, Asaas e IA. Nenhum
 # serviço externo é chamado e nenhuma mensagem real é enviada. A API sobe
 # duas vezes no mesmo banco: "api" com a cobrança desligada (como hoje) e
 # "api-cobranca" com COBRANCA_ATIVA=1 e 14 dias de teste (planos,
@@ -50,6 +50,13 @@ x-variaveis: &variaveis
   ASAAS_WEBHOOK_TOKEN: token-do-webhook-asaas-somente-teste-0001
   ASAAS_CARTEIRA_SOCIO: 00000000-0000-4000-8000-000000000001
   ASAAS_PERCENTUAL_SOCIO: "50"
+  # Assistente com IA (Workers AI falso). Limite baixo para o teste chegar nele.
+  IA_ATIVA: "1"
+  IA_API_URL: http://provedores-falsos:8099/cloudflare/client/v4
+  CLOUDFLARE_ACCOUNT_ID: conta-cloudflare-somente-teste
+  CLOUDFLARE_AI_TOKEN: token-ia-somente-teste
+  IA_LIMITE_DIARIO: "6"
+  IA_LIMITE_DIARIO_TOTAL: "8"
 
 services:
   db:
@@ -128,6 +135,7 @@ services:
       EMAIL_LOG: /logs/email.log
       ASAAS_LOG: /logs/asaas.log
       ASAAS_ESTADO: /logs/asaas-estado.json
+      IA_LOG: /logs/ia.log
     volumes:
       - ./tests:/tests:ro
       - logs:/logs
@@ -152,6 +160,7 @@ services:
       EMAIL_LOG: /logs/email.log
       ASAAS_LOG: /logs/asaas.log
       ASAAS_ESTADO: /logs/asaas-estado.json
+      IA_LOG: /logs/ia.log
     volumes:
       - ./tests:/tests:ro
       - logs:/logs

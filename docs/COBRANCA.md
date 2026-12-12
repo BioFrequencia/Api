@@ -5,12 +5,12 @@ Cada **escola** tem um plano, e **os dois são pagos**:
 | Plano | Mensal | Anual | O que tem |
 | --- | --- | --- | --- |
 | Básico | R$ 300,00 | R$ 3.000,00 | O sistema completo pelo site e pelo tablet. Os avisos às famílias ficam prontos em Notificações e a equipe envia com um clique: link `wa.me` para o WhatsApp e link `mailto:` para o e-mail. **Até 5 contas ativas** na equipe (gestão + coordenação). |
-| Pro | R$ 450,00 | R$ 4.500,00 | Tudo do Básico **e** o envio automático por e-mail e WhatsApp (cada registro, alertas, resumo semanal/mensal às famílias, mensagens da coordenação), o **software desktop para Windows** e **até 15 contas ativas**. "Assistente com IA (em breve)" aparece só como texto. |
+| Pro | R$ 450,00 | R$ 4.500,00 | Tudo do Básico **e** o envio automático por e-mail e WhatsApp (cada registro, alertas, resumo semanal/mensal às famílias, mensagens da coordenação), o **software desktop para Windows**, o **Assistente com IA para relatórios** (`docs/IA.md`) e **até 15 contas ativas**. |
 
 Preços, textos, recursos e limites ficam em `PLANOS` (`helpers/plano.php`);
 `assinatura/situacao.php` devolve em `planos[]`: `preco_mensal`,
 `preco_anual`, `preco_texto`, `preco_anual_texto`, `limite_contas`,
-`textos`, `recursos` (`envio_automatico`, `software_desktop`). Site e
+`textos`, `recursos` (`envio_automatico`, `software_desktop`, `assistente_ia`). Site e
 desktop montam a tela a partir daí.
 
 O Básico nunca manda nada sozinho, nem com o canal próprio da escola
@@ -92,6 +92,10 @@ liberado se nada for pago; null sem data), `em_teste`, `teste_ate` (o
   pagamento livre (a escola escolhe Pix, boleto ou cartão na página do
   Asaas) e o **split** de `ASAAS_PERCENTUAL_SOCIO` (padrão 50%) para a
   carteira do sócio. A primeira cobrança vence em 3 dias.
+  Com `ASAAS_SEM_SPLIT=1` a assinatura sai sem split (a conta dona da chave
+  recebe tudo) e `ASAAS_CARTEIRA_SOCIO` deixa de ser exigida. O split só vale
+  para assinaturas criadas depois: ao religá-lo, as antigas continuam sem
+  divisão até serem refeitas.
 - O Asaas avisa cada pagamento em `pagamento/webhook.php`. O pagamento
   confirmado cobre o ciclo: até o mesmo dia do mês seguinte (mensal) ou do
   ano seguinte (anual).
@@ -136,6 +140,10 @@ liberado se nada for pago; null sem data), `em_teste`, `teste_ate` (o
    uma escola de teste.
 5. **Chave de API.** Na conta que recebe: Integrações › Chaves de API. Ela
    começa com `$aact_`. Guarde em `ASAAS_API_KEY` no Render (nunca no Git).
+   Na mesma conta, cadastre o site (o domínio de `SITE_URL`) em Minha Conta ›
+   Informações: é para lá que a página de pagamento volta depois de pago
+   (`callback`). Sem o domínio cadastrado o Asaas recusa o `callback`, e a
+   API cria a assinatura sem ele (a escola só não volta sozinha ao site).
 6. **Webhook.** Gere um token aleatório de 32 caracteres ou mais e guarde em
    `ASAAS_WEBHOOK_TOKEN`. No Asaas, em Integrações › Webhooks, crie um com:
    - URL: `https://<endereço da API>/pagamento/webhook.php`;

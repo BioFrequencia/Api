@@ -44,6 +44,7 @@ require_once __DIR__ . '/../helpers/asaas.php';
 require_once __DIR__ . '/../helpers/assinatura.php';
 require_once __DIR__ . '/../helpers/acesso.php';
 require_once __DIR__ . '/../helpers/familia.php';
+require_once __DIR__ . '/../helpers/assistenteIa.php';
 
 $totalTestes = 0;
 $falhas = [];
@@ -245,6 +246,50 @@ $catalogo = lerCatalogoCsv(ARQUIVO_CATALOGO_ESCOLAS);
 afirmar('catálogo da SEDUC: 5.795 escolas com código CIE único', count($catalogo) === 5795
     && count(array_unique(array_column($catalogo, 'codigo_cie'))) === 5795);
 afirmar('catálogo: CEP com 8 dígitos (zero à esquerda mantido)', count(array_filter($catalogo, fn($e) => $e['cep'] !== null && !preg_match('/^\d{8}$/', $e['cep']))) === 0);
+afirmar('nome de exibição de escola privada: sem "E.E.", siglas e acentos mantidos',
+    nomeDeExibicaoEscola('CEI SÃO JOSÉ II', 40) === 'CEI São José II' && nomeDeExibicaoEscola('COLÉGIO DOM PEDRO I', 0) === 'Colégio Dom Pedro I');
+afirmar('busca no SQL: cada acento vira a mesma letra de normalizarTextoBusca()',
+    mb_strlen(ACENTOS_BUSCA) === strlen(SEM_ACENTOS_BUSCA)
+    && normalizarTextoBusca(implode(' ', mb_str_split(ACENTOS_BUSCA))) === implode(' ', str_split(SEM_ACENTOS_BUSCA)));
+afirmar('busca no SQL: coluna em maiúsculas e sem acento', colunaSemAcento('e.bairro') === "translate(upper(e.bairro), '" . ACENTOS_BUSCA . "', '" . SEM_ACENTOS_BUSCA . "')");
+
+// Migração 021: escolas privadas da cidade de São Paulo (MIEST da SEDUC).
+$sqlPrivadas = (string) file_get_contents(__DIR__ . '/../database/migrations/021_escolas_privadas_sp.sql');
+$colunasPrivadas = ['codigo_cie', 'codigo_inep', 'nome_escola', 'nome_oficial', 'diretoria_ensino', 'distrito', 'tipo_escola',
+    'endereco', 'numero', 'complemento', 'bairro', 'cep', 'zona', 'latitude', 'longitude'];
+$privadas = [];
+foreach (preg_split('/\R/', $sqlPrivadas) as $linhaSql) {
+    if (preg_match('/^\((.*)\),?$/', $linhaSql, $tupla)) {
+        $valores = array_map(fn($v) => $v === 'NULL' ? null : $v, str_getcsv($tupla[1], ',', "'", ''));
+        $privadas[] = count($valores) === count($colunasPrivadas) ? array_combine($colunasPrivadas, array_map('trim', $valores)) : [];
+    }
+}
+afirmar('migração 021: 4.411 escolas privadas, com CIE e INEP únicos', count($privadas) === 4411
+    && count(array_filter($privadas, fn($e) => $e === [])) === 0
+    && count(array_unique(array_column($privadas, 'codigo_cie'))) === 4411 && count(array_unique(array_column($privadas, 'codigo_inep'))) === 4411);
+afirmar('migração 021: INEP de SP é 35 + o código CIE, como nas estaduais',
+    count(array_filter($privadas, fn($e) => $e['codigo_inep'] !== sprintf('35%06d', (int) $e['codigo_cie']))) === 0);
+afirmar('migração 021: nenhum código já usado por uma estadual do catálogo',
+    array_intersect(array_column($privadas, 'codigo_cie'), array_column($catalogo, 'codigo_cie')) === []);
+afirmar('migração 021: nome oficial em maiúsculas e nome de exibição gerado por nomeDeExibicaoEscola()',
+    count(array_filter($privadas, fn($e) => $e['nome_oficial'] !== mb_strtoupper($e['nome_oficial'])
+        || $e['nome_escola'] !== nomeDeExibicaoEscola($e['nome_oficial'], $e['tipo_escola'] === null ? null : (int) $e['tipo_escola']))) === 0);
+afirmar('migração 021: toda escola com diretoria de ensino, e CEP com 8 dígitos',
+    count(array_filter($privadas, fn($e) => $e['diretoria_ensino'] === null || ($e['cep'] !== null && !preg_match('/^\d{8}$/', $e['cep'])))) === 0);
+$sqlPrivadasSemComentarios = (string) preg_replace('/--[^\n]*/', '', $sqlPrivadas);
+afirmar('migração 021: rede PRIVADA e município SAO PAULO (IBGE 3550308), na escola nova e na vinculada',
+    substr_count($sqlPrivadas, 'INSERT INTO tb_escola') === 1
+    && str_contains($sqlPrivadas, "'PRIVADA', p.diretoria_ensino, 'SAO PAULO', 3550308")
+    && str_contains($sqlPrivadas, "rede = 'PRIVADA',") && str_contains($sqlPrivadas, "municipio = 'SAO PAULO', codigo_ibge = 3550308"));
+afirmar('migração 021: pula a escola cujo CIE ou INEP já existe, e não apaga nada',
+    str_contains($sqlPrivadas, "WHERE NOT EXISTS (SELECT 1 FROM tb_escola e WHERE e.codigo_cie = p.codigo_cie)\n  AND NOT EXISTS (SELECT 1 FROM tb_escola e WHERE e.codigo_inep = p.codigo_inep);")
+    && !preg_match('/^\s*DELETE\b/mi', $sqlPrivadasSemComentarios) && problemaNaMigracaoAutomatica($sqlPrivadas) === null);
+afirmar('migração 021: só atualiza escola cadastrada à mão (sem CIE nem INEP), pela chave do nome de chaveNomeEscola()',
+    preg_match_all('/^\s*UPDATE\b/mi', $sqlPrivadasSemComentarios) === 1
+    && str_contains($sqlPrivadas, "WHERE e.codigo_cie IS NULL AND e.codigo_inep IS NULL")
+    && str_contains($sqlPrivadas, "WHERE e.id_escola = v.id_escola AND e.codigo_cie IS NULL;")
+    && str_contains($sqlPrivadas, colunaSemAcento('p.nome_oficial')) && str_contains($sqlPrivadas, colunaSemAcento('e.nome_escola'))
+    && substr_count($sqlPrivadas, "'[^A-Z0-9]+', ' ', 'g')),\n                          '^(E E|EE|ESCOLA ESTADUAL) ', '')") === 2);
 
 // ---------- avisos aos responsáveis (helpers/avisos.php) ----------
 $contatos = ['telefone_responsavel' => '11999990001', 'email_responsavel' => 'mae@exemplo.test'];
@@ -1512,11 +1557,11 @@ putenv('COBRANCA_ATIVA');
 afirmar('cobrança: desligada sem a variável', cobrancaAtiva() === false);
 afirmar('cobrança: "1", "true", "SIM" e "on" ligam', valorLigado('1') && valorLigado('true') && valorLigado(' SIM ') && valorLigado('on'));
 afirmar('cobrança: "0", vazio e null não ligam', !valorLigado('0') && !valorLigado('') && !valorLigado(null) && !valorLigado(false));
-afirmar('planos: Básico R$ 300/mês ou R$ 3.000/ano sem envio automático nem desktop; Pro R$ 450/mês ou R$ 4.500/ano com os dois',
+afirmar('planos: Básico R$ 300/mês ou R$ 3.000/ano sem envio automático, desktop nem IA; Pro R$ 450/mês ou R$ 4.500/ano com os três',
     precoDoPlano('basico', 'mensal') === 300.0 && precoDoPlano('basico', 'anual') === 3000.0
     && precoDoPlano('pro', 'mensal') === 450.0 && precoDoPlano('pro', 'anual') === 4500.0
-    && PLANOS['basico']['recursos'] === ['envio_automatico' => false, 'software_desktop' => false]
-    && PLANOS['pro']['recursos'] === ['envio_automatico' => true, 'software_desktop' => true]);
+    && PLANOS['basico']['recursos'] === ['envio_automatico' => false, 'software_desktop' => false, 'assistente_ia' => false]
+    && PLANOS['pro']['recursos'] === ['envio_automatico' => true, 'software_desktop' => true, 'assistente_ia' => true]);
 afirmar('planos: limite de contas na equipe, Básico 5 e Pro 15', limiteDeContasDoPlano('basico') === 5 && limiteDeContasDoPlano('pro') === 15);
 afirmar('limite de contas: abaixo do limite libera; no limite (ou acima, depois de voltar ao Básico) recusa com limite e em uso',
     limiteDeContasAtingido('basico', 4) === null && limiteDeContasAtingido('pro', 14) === null
@@ -1539,18 +1584,20 @@ afirmar('planoPeloValor: a partir do preço do Pro no ciclo é Pro', planoPeloVa
     && planoPeloValor(300.0) === 'basico' && planoPeloValor(449.0) === 'basico'
     && planoPeloValor(4500.0, 'anual') === 'pro' && planoPeloValor(3000.0, 'anual') === 'basico' && planoPeloValor(450.0, 'anual') === 'basico');
 $planosTela = array_column(planosParaTela(), null, 'plano');
-afirmar('planos para a tela: os dois, com os preços mensal e anual, os textos, o limite de contas e a IA em breve no Pro',
+afirmar('planos para a tela: os dois, com os preços mensal e anual, os textos, o limite de contas e o assistente com IA no Pro',
     array_column(planosParaTela(), 'preco_texto', 'plano') === ['basico' => 'R$ 300,00/mês', 'pro' => 'R$ 450,00/mês']
     && $planosTela['pro']['preco_anual'] === 4500.0 && $planosTela['basico']['preco_anual_texto'] === 'R$ 3.000,00/ano'
     && $planosTela['basico']['limite_contas'] === 5 && $planosTela['pro']['limite_contas'] === 15
-    && in_array('Assistente com IA (em breve)', $planosTela['pro']['textos'], true) && $planosTela['pro']['recursos']['software_desktop'] === true);
+    && in_array('Assistente com IA para relatórios', $planosTela['pro']['textos'], true) && $planosTela['pro']['recursos']['software_desktop'] === true
+    && $planosTela['pro']['recursos']['assistente_ia'] === true && $planosTela['basico']['recursos']['assistente_ia'] === false
+    && !in_array('Assistente com IA (em breve)', $planosTela['pro']['textos'], true));
 
 $hojePlano = '2027-03-10';
 $direitos = fn(?array $a, bool $cobranca = true) => direitosDaEscola($a, $cobranca, $hojePlano);
 $assinaturaTeste = fn(array $campos) => $campos + ['plano' => 'pro', 'plano_pendente' => null, 'situacao' => 'ativa', 'pago_ate' => null];
 $efetivo = fn(?array $a, bool $cobranca = true) => $direitos($a, $cobranca)['plano_efetivo'];
 afirmar('direitos: cobrança desligada = tudo liberado, como antes (mesmo sem assinatura)', $direitos(null, false) === [
-    'plano_efetivo' => 'pro', 'recursos' => ['envio_automatico' => true, 'software_desktop' => true], 'em_carencia' => false, 'carencia_ate' => null, 'motivo_envio_manual' => null]);
+    'plano_efetivo' => 'pro', 'recursos' => ['envio_automatico' => true, 'software_desktop' => true, 'assistente_ia' => true], 'em_carencia' => false, 'carencia_ate' => null, 'motivo_envio_manual' => null]);
 afirmar('direitos: cobrança desligada ignora atraso e cancelamento', $efetivo($assinaturaTeste(['situacao' => 'em_atraso', 'pago_ate' => '2026-01-01']), false) === 'pro'
     && $efetivo($assinaturaTeste(['situacao' => 'cancelada']), false) === 'pro');
 afirmar('direitos: cobrança ligada e sem assinatura = Básico, "plano Básico: envio manual"', $direitos(null)['plano_efetivo'] === 'basico'
@@ -1868,6 +1915,20 @@ afirmar('Asaas: assinatura mensal, forma de pagamento escolhida pela escola, val
 afirmar('Asaas: toda assinatura leva o split do sócio (50%)', count($corpoAssinatura['split']) === 1
     && $corpoAssinatura['split'][0]['walletId'] === 'carteira-do-socio' && $corpoAssinatura['split'][0]['percentualValue'] === 50.0
     && $corpoAssinatura['callback']['successUrl'] === 'https://site.test/escola?aba=plano');
+$corpoSemSplit = corpoDaAssinaturaAsaas('cus_1', 'pro', '2027-03-13', 7, null, null, 'https://site.test/');
+afirmar('Asaas: sem split (ASAAS_SEM_SPLIT=1) a assinatura vai sem o campo split', !array_key_exists('split', $corpoSemSplit)
+    && $corpoSemSplit['value'] === 450.0);
+$ambienteSplit = [getenv('ASAAS_SEM_SPLIT'), getenv('ASAAS_CARTEIRA_SOCIO'), getenv('ASAAS_API_URL'), getenv('ASAAS_API_KEY')];
+putenv('ASAAS_API_URL=https://api-sandbox.asaas.com/v3');
+putenv('ASAAS_API_KEY=chave-de-teste');
+putenv('ASAAS_CARTEIRA_SOCIO');
+putenv('ASAAS_SEM_SPLIT');
+afirmar('Asaas: sem a carteira do sócio e sem ASAAS_SEM_SPLIT, a cobrança fica sem configuração', in_array('ASAAS_CARTEIRA_SOCIO', configuracaoAsaasFaltando(), true));
+putenv('ASAAS_SEM_SPLIT=1');
+afirmar('Asaas: com ASAAS_SEM_SPLIT=1 a carteira do sócio não é exigida', configuracaoAsaasFaltando() === [] && cobrancaSemSplit());
+foreach (['ASAAS_SEM_SPLIT', 'ASAAS_CARTEIRA_SOCIO', 'ASAAS_API_URL', 'ASAAS_API_KEY'] as $i => $nome) {
+    putenv($ambienteSplit[$i] === false ? $nome : "$nome={$ambienteSplit[$i]}");
+}
 $corpoAnual = corpoDaAssinaturaAsaas('cus_1', 'basico', '2027-03-13', 7, 'carteira-do-socio', 50.0, 'https://site.test/', 'anual');
 afirmar('Asaas: assinatura anual: YEARLY, o preço anual e o mesmo split do sócio', $corpoAnual['cycle'] === 'YEARLY' && $corpoAnual['value'] === 3000.0
     && $corpoAnual['split'] === $corpoAssinatura['split'] && str_contains($corpoAnual['description'], 'anuidade'));
@@ -1883,7 +1944,12 @@ afirmar('Asaas: percentual do sócio (padrão 50; vírgula aceita; fora de 0-100
 afirmar('Asaas: a recusa vem em português, com a explicação do Asaas',
     motivoDaFalhaAsaas(400, '{"errors":[{"code":"invalid_cpfCnpj","description":"O CPF/CNPJ informado é inválido."}]}') === 'O Asaas recusou: O CPF/CNPJ informado é inválido.'
     && str_contains(motivoDaFalhaAsaas(0, null), 'não respondeu') && str_contains(motivoDaFalhaAsaas(401, '{}'), 'chave'));
-afirmar('Asaas: 400 vira 422 (dado recusado); o resto 502', respostaDaFalhaAsaas(400) === [422, 'asaas_recusou'] && respostaDaFalhaAsaas(503) === [502, 'asaas_indisponivel']);
+afirmar('Asaas: recusa do callback (conta sem o domínio do site) é reconhecida; outras recusas não',
+    recusaPeloCallbackAsaas(400, ['errors' => [['code' => 'invalid_object',
+        'description' => 'Não há nenhum domínio configurado em sua conta. Cadastre um site em Minha Conta na aba Informações.']]])
+    && !recusaPeloCallbackAsaas(400, ['errors' => [['code' => 'invalid_cpfCnpj', 'description' => 'O CPF/CNPJ informado é inválido.']]])
+    && !recusaPeloCallbackAsaas(401, ['errors' => [['description' => 'domínio']]]) && !recusaPeloCallbackAsaas(400, null));
+afirmar('Asaas: 400 vira 422 (dado recusado); o resto 502',respostaDaFalhaAsaas(400) === [422, 'asaas_recusou'] && respostaDaFalhaAsaas(503) === [502, 'asaas_indisponivel']);
 afirmar('Asaas: a referência da escola', referenciaDaEscola(12) === 'escola:12' && escolaDaReferencia('escola:12') === 12
     && escolaDaReferencia('escola:x') === null && escolaDaReferencia(null) === null);
 afirmar('Asaas: a cobrança em aberto mais antiga', (cobrancaMaisAntiga([['id' => 'b', 'dueDate' => '2027-04-10'], ['id' => 'a', 'dueDate' => '2027-03-10', 'invoiceUrl' => 'u']])['id'] ?? '') === 'a'
@@ -1943,6 +2009,9 @@ $estornada = assinaturaDepoisDoEvento($regularizada, 'estornado', ['id' => 'pay_
 afirmar('evento: estorno tira o mês do período pago e deixa em atraso', $estornada['situacao'] === 'em_atraso' && $estornada['pago_ate'] === '2027-04-13');
 $encerrada = assinaturaDepoisDoEvento($criada, 'assinatura_encerrada', []);
 afirmar('evento: assinatura removida no Asaas = cancelada, sem link', $encerrada['situacao'] === 'cancelada' && $encerrada['link_pagamento'] === null);
+$pagaDepoisDeCancelar = assinaturaDepoisDoEvento(['situacao' => 'cancelada'] + $paga, 'pago', ['id' => 'pay_1', 'dueDate' => '2027-03-13', 'value' => 500.0]);
+afirmar('evento: pagamento avisado depois do cancelamento (ex.: PAYMENT_RECEIVED do cartão) não reativa a assinatura',
+    $pagaDepoisDeCancelar['situacao'] === 'cancelada' && $pagaDepoisDeCancelar['pago_ate'] === '2027-04-13' && !temAssinaturaViva($pagaDepoisDeCancelar + ['asaas_assinatura_id' => 'sub_1']));
 $cortesia = ['situacao' => 'cortesia'] + $inicio;
 afirmar('evento: nenhum aviso do Asaas tira a cortesia', assinaturaDepoisDoEvento($cortesia, 'atrasado', ['id' => 'p', 'dueDate' => '2027-03-01'])['situacao'] === 'cortesia'
     && assinaturaDepoisDoEvento($cortesia, 'assinatura_encerrada', [])['situacao'] === 'cortesia'
@@ -1964,6 +2033,132 @@ afirmar('evento anual: a troca pendente só vale com a anuidade do plano novo (a
     'subscription' => ['id' => 'sub_1', 'split' => [['disabledReason' => 'Carteira inválida']]]], 'alerta_split', 'E.E. Teste');
 afirmar('alerta do split: diz o evento, a escola e o motivo', str_contains($assuntoAlerta, 'SUBSCRIPTION_SPLIT_DISABLED') && str_contains($assuntoAlerta, 'E.E. Teste')
     && str_contains($textoAlerta, 'Motivo: Carteira inválida') && str_contains($textoAlerta, 'Assinatura: sub_1') && str_contains($textoAlerta, 'desligou o split'));
+
+// ---------- assistente com IA ----------
+afirmar('assistente: IA desligada ou sem configuração = indisponível, sem perguntas',
+    situacaoDoAssistente(false, true, false, 'pro', 0, 50) === ['disponivel' => false, 'motivo' => 'ia_desligada', 'perguntas_restantes_hoje' => 0]
+    && situacaoDoAssistente(true, false, true, 'pro', 0, 50)['motivo'] === 'ia_desligada');
+afirmar('assistente: cobrança ligada exige o Pro; desligada, qualquer escola usa',
+    situacaoDoAssistente(true, true, true, 'basico', 0, 50)['motivo'] === 'recurso_do_plano_pro'
+    && situacaoDoAssistente(true, true, true, 'pro', 0, 50) === ['disponivel' => true, 'motivo' => null, 'perguntas_restantes_hoje' => 50]
+    && situacaoDoAssistente(true, true, false, 'basico', 0, 50)['disponivel'] === true);
+afirmar('assistente: limite do dia', situacaoDoAssistente(true, true, true, 'pro', 49, 50)['perguntas_restantes_hoje'] === 1
+    && situacaoDoAssistente(true, true, true, 'pro', 50, 50) === ['disponivel' => false, 'motivo' => 'limite_diario', 'perguntas_restantes_hoje' => 0]
+    && situacaoDoAssistente(true, true, true, 'pro', 60, 50)['perguntas_restantes_hoje'] === 0);
+afirmar('assistente: mensagens - o Pro aponta Escola › Plano para a gestão e "fale com a gestão" para o resto',
+    str_contains(mensagemDoAssistente('recurso_do_plano_pro', true), 'Escola › Plano')
+    && str_contains(mensagemDoAssistente('recurso_do_plano_pro', false), 'Fale com a gestão')
+    && mensagemDoAssistente('desconhecido', true) === IA_MOTIVOS['ia_desligada']);
+afirmar('assistente: IA_LIMITE_DIARIO (padrão 15, máximo 1000), IA_LIMITE_DIARIO_TOTAL (padrão 40) e IA_MODELO (fora do formato, o padrão)',
+    limiteDiarioDoValor(null) === 15 && limiteDiarioDoValor('') === 15 && limiteDiarioDoValor('0') === 15 && limiteDiarioDoValor('abc') === 15
+    && limiteDiarioDoValor(' 20 ') === 20 && limiteDiarioDoValor('5000') === 1000
+    && limiteDiarioDoValor(null, IA_LIMITE_TOTAL_PADRAO) === 40 && limiteDiarioDoValor('8', IA_LIMITE_TOTAL_PADRAO) === 8
+    && IA_LIMITE_DIARIO_PADRAO < IA_LIMITE_TOTAL_PADRAO
+    && modeloDoValor(null) === IA_MODELO_PADRAO && modeloDoValor('@cf/meta/llama-3.1-8b-instruct') === '@cf/meta/llama-3.1-8b-instruct'
+    && modeloDoValor('https://outro.site/x') === IA_MODELO_PADRAO && modeloDoValor('@cf/../../x y') === IA_MODELO_PADRAO);
+afirmar('assistente: endereço do Workers AI', urlDoModelo('https://api.cloudflare.com/client/v4/', 'abc123', IA_MODELO_PADRAO)
+    === 'https://api.cloudflare.com/client/v4/accounts/abc123/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+afirmar('assistente: pergunta - espaços juntados, mínimo 3 e máximo 500 caracteres',
+    lerPergunta("  Quais   turmas\n atrasam? ")[0] === 'Quais turmas atrasam?' && lerPergunta('oi')[0] === null
+    && lerPergunta(null)[1] !== null && lerPergunta(str_repeat('a', 501))[0] === null && lerPergunta(str_repeat('á', 500))[0] !== null);
+afirmar('assistente: período - padrão de 30 dias até hoje; fim no futuro vira hoje; invertido, inválido ou longo demais é recusado',
+    lerPeriodoDaPergunta(null, '2027-03-30')[0] === ['inicio' => '2027-03-01', 'fim' => '2027-03-30']
+    && lerPeriodoDaPergunta(['inicio' => '2027-03-01', 'fim' => '2027-12-31'], '2027-03-30')[0] === ['inicio' => '2027-03-01', 'fim' => '2027-03-30']
+    && lerPeriodoDaPergunta(['inicio' => '2027-03-10', 'fim' => '2027-03-01'], '2027-03-30')[0] === null
+    && lerPeriodoDaPergunta(['inicio' => '2027-02-30', 'fim' => '2027-03-01'], '2027-03-30')[0] === null
+    && lerPeriodoDaPergunta('março', '2027-03-30')[0] === null
+    && lerPeriodoDaPergunta(['inicio' => '2025-01-01', 'fim' => '2027-03-01'], '2027-03-30')[0] === null);
+afirmar('assistente: período anterior do mesmo tamanho', periodoAnterior(['inicio' => '2027-03-01', 'fim' => '2027-03-30'])
+    === ['inicio' => '2027-01-30', 'fim' => '2027-02-28']);
+
+// Escola com três alunos; o 99 é de outra escola e não pode entrar em nada.
+$diasIa = ['2027-03-01', '2027-03-02', '2027-03-03', '2027-03-04', '2027-03-05'];
+$dadosIa = [
+    'periodo' => ['inicio' => '2027-03-01', 'fim' => '2027-03-05'],
+    'anterior' => ['inicio' => '2027-02-24', 'fim' => '2027-02-28'],
+    'config' => CONFIGURACAO_PADRAO,
+    'turma' => null,
+    'turmas' => [['id_sala' => 1, 'nome_sala' => '1A', 'periodo_sala' => 'Matutino'], ['id_sala' => 2, 'nome_sala' => '2B', 'periodo_sala' => 'Vespertino']],
+    'alunos' => [
+        // Campos que não deveriam estar aqui, de propósito: nada disso pode sair.
+        ['id_aluno' => 1, 'nome_aluno' => 'Ana Beatriz Souza', 'id_sala' => 1, 'nome_sala' => '1A', 'cadastrado_em' => null,
+         'cpf' => '123.456.789-09', 'telefone' => '(11) 98888-7777', 'email' => 'mae.ana@familia.test', 'responsavel' => 'Maria Souza'],
+        ['id_aluno' => 2, 'nome_aluno' => 'Bruno Lima', 'id_sala' => 1, 'nome_sala' => '1A', 'cadastrado_em' => null],
+        ['id_aluno' => 3, 'nome_aluno' => 'Carla Dias', 'id_sala' => 2, 'nome_sala' => '2B', 'cadastrado_em' => null],
+    ],
+    'dias_letivos' => $diasIa,
+    'dias_letivos_anterior' => ['2027-02-24', '2027-02-25', '2027-02-26'],
+    'atrasos' => [1 => ['2027-03-01', '2027-03-02', '2027-03-03', '2027-02-25'], 2 => ['2027-03-04'], 99 => ['2027-03-01', '2027-03-02']],
+    'saidas' => [1 => ['2027-03-05'], 99 => ['2027-03-03']],
+    'alertas' => [
+        ['id_aluno' => 1, 'nome_aluno' => 'Ana Beatriz Souza', 'id_sala' => 1, 'turma' => '1A', 'tipo' => 'atrasos', 'prioridade' => 'alta', 'ocorrencias' => 3, 'taxa' => 60.0],
+        ['id_aluno' => 99, 'nome_aluno' => 'Zeca de Outra Escola', 'id_sala' => 7, 'turma' => '9Z', 'tipo' => 'atrasos', 'prioridade' => 'alta', 'ocorrencias' => 2, 'taxa' => 40.0],
+    ],
+    'notificacoes' => ['pendentes' => '2', 'com_erro' => 1],
+    'citados' => [3],
+];
+[$contextoIa, $pseudonimosIa] = contextoParaIa($dadosIa);
+$alunosIa = array_column($contextoIa['alunos'], null, 'aluno');
+afirmar('assistente: pseudônimos na ordem de quem tem mais ocorrências; o citado sem ocorrência entra no fim',
+    $pseudonimosIa === [1 => 'Aluno 1', 2 => 'Aluno 2', 3 => 'Aluno 3']
+    && $alunosIa['Aluno 1']['entradas_atrasadas'] === 3 && $alunosIa['Aluno 1']['saidas_antecipadas'] === 1
+    && $alunosIa['Aluno 1']['entradas_atrasadas_periodo_anterior'] === 1 && $alunosIa['Aluno 1']['taxa_atrasos_percentual'] === 60.0
+    && $alunosIa['Aluno 3']['entradas_atrasadas'] === 0 && $alunosIa['Aluno 3']['turma'] === '2B');
+afirmar('assistente: totais da escola e por turma só com os alunos da escola (o de outra escola não conta)',
+    $contextoIa['escola']['alunos_ativos'] === 3 && $contextoIa['escola']['entradas_atrasadas'] === 4 && $contextoIa['escola']['saidas_antecipadas'] === 1
+    && $contextoIa['escola']['entradas_atrasadas_periodo_anterior'] === 1
+    && array_column($contextoIa['turmas'], 'entradas_atrasadas', 'turma') === ['1A' => 4, '2B' => 0]
+    && count($contextoIa['alertas_atuais']['lista']) === 1 && $contextoIa['alertas_atuais']['lista'][0]['aluno'] === 'Aluno 1'
+    && $contextoIa['avisos_as_familias'] === ['pendentes' => 2, 'com_erro' => 1]);
+$perguntaIa = perguntaSemDadosPessoais('Como está a ana beatriz souza (CPF 123.456.789-09, mãe no (11) 98888-7777 ou mae.ana@familia.test) '
+    . 'perto da Carla Dias e do Pedro Alves em 01/03/2027?', [1 => 'Ana Beatriz Souza', 2 => 'Bruno Lima', 3 => 'Carla Dias', 4 => 'Pedro Alves'], $pseudonimosIa);
+afirmar('assistente: a pergunta sai sem nomes (pseudônimo ou "fora destes dados"), CPF, telefone e e-mail; a data fica',
+    str_contains($perguntaIa, 'Como está a Aluno 1') && str_contains($perguntaIa, 'perto da Aluno 3') && str_contains($perguntaIa, 'um aluno fora destes dados')
+    && str_contains($perguntaIa, 'em 01/03/2027') && !str_contains($perguntaIa, '123.456') && !str_contains($perguntaIa, '98888')
+    && !str_contains($perguntaIa, '@familia') && !preg_match('/ana beatriz|carla dias|pedro alves/iu', $perguntaIa));
+afirmar('assistente: alunos citados pelo nome completo, sem confundir pedaço de palavra',
+    alunosCitadosNaPergunta('e a CARLA DIAS?', [3 => 'Carla Dias', 4 => 'Carla Di']) === [3]
+    && alunosCitadosNaPergunta('Bruno Limaverde', [2 => 'Bruno Lima']) === []);
+$nomesComAcento = [5 => 'JOÃO PEDRO DA SILVA', 6 => 'MARIA  EDUARDA SOUZA', 7 => 'Lucas Araújo'];
+$perguntaSemAcento = perguntaSemDadosPessoais('Como está o joao pedro da silva? E a Maria Eduarda Souza e o LUCAS ARAUJO?',
+    $nomesComAcento, [5 => 'Aluno 1', 6 => 'Aluno 2']);
+afirmar('assistente: nome escrito sem acento, com espaços diferentes do cadastro ou em maiúsculas também é trocado',
+    $perguntaSemAcento === 'Como está o Aluno 1? E a Aluno 2 e o um aluno fora destes dados?'
+    && alunosCitadosNaPergunta('e o joão  pedro da silva? e a maria eduarda souza?', $nomesComAcento) === [5, 6]
+    && alunosCitadosNaPergunta('Joaopedro da Silva', $nomesComAcento) === []);
+afirmar('assistente: intervalo de datas fica inteiro; telefone e CPF ao lado de data saem',
+    perguntaSemDadosPessoais('Atrasos entre 01/11/2026 - 30/11/2026 e de 01/11 a 2026-11-30?', [], [])
+        === 'Atrasos entre 01/11/2026 - 30/11/2026 e de 01/11 a 2026-11-30?'
+    && perguntaSemDadosPessoais('Em 01/11/2026 ligaram de 11 98888-7777 e CPF 12345678909', [], [])
+        === 'Em 01/11/2026 ligaram de [número removido] e CPF [número removido]');
+$payloadIa = json_encode(mensagensParaIa($contextoIa, $perguntaIa), JSON_UNESCAPED_UNICODE);
+afirmar('assistente: nenhum nome, CPF, telefone, e-mail, responsável nem dado da outra escola no que vai ao modelo',
+    !preg_match('/Ana Beatriz|Bruno Lima|Carla Dias|Maria Souza|Zeca|9Z|123\.456|98888|familia\.test/u', $payloadIa)
+    && str_contains($payloadIa, 'Aluno 1') && str_contains($payloadIa, 'DADOS DA ESCOLA (JSON)')
+    && mensagensParaIa($contextoIa, 'x')[0]['role'] === 'system' && str_contains(mensagensParaIa($contextoIa, 'x')[0]['content'], 'Não invente'));
+$nomesIa = ['Aluno 1' => 'Ana Beatriz Souza', 'Aluno 2' => 'Bruno Lima', 'Aluno 12' => 'Lia Doze'];
+afirmar('assistente: a resposta volta com os nomes (Aluno 12 não vira "Aluno 1" + 2; pseudônimo desconhecido fica)',
+    respostaComNomes('Aluno 1 e Aluno 2 atrasam; Aluno 12 saiu cedo; Aluno 7 não existe.', $nomesIa)
+    === 'Ana Beatriz Souza e Bruno Lima atrasam; Lia Doze saiu cedo; Aluno 7 não existe.');
+afirmar('assistente: contagem com "aluno" não vira nome (só o pseudônimo "Aluno N" sem unidade depois)',
+    respostaComNomes('Houve aluno 3 vezes atrasado; Aluno 2 dias seguidos; Aluno 1 50% das aulas; Aluno 1, de novo.', $nomesIa + ['Aluno 3' => 'Ana Clara Lima'])
+    === 'Houve aluno 3 vezes atrasado; Aluno 2 dias seguidos; Ana Beatriz Souza 50% das aulas; Ana Beatriz Souza, de novo.'
+    && respostaComNomes('Aluno 2 atrasou e Aluno 1 saiu cedo.', $nomesIa) === 'Bruno Lima atrasou e Ana Beatriz Souza saiu cedo.');
+afirmar('assistente: ida e volta - o pseudônimo de cada aluno volta ao nome dele',
+    respostaComNomes(implode(', ', $pseudonimosIa), array_combine($pseudonimosIa, array_map(fn($id) => array_column($dadosIa['alunos'], 'nome_aluno', 'id_aluno')[$id], array_keys($pseudonimosIa))))
+    === 'Ana Beatriz Souza, Bruno Lima, Carla Dias');
+afirmar('assistente: texto da resposta do Workers AI (result.response ou formato de chat)',
+    textoDaRespostaIa(['result' => ['response' => ' Olá '], 'success' => true]) === 'Olá'
+    && textoDaRespostaIa(['result' => ['choices' => [['message' => ['content' => 'Oi']]]]]) === 'Oi'
+    && textoDaRespostaIa(['result' => ['response' => '']]) === null && textoDaRespostaIa(null) === null
+    && textoDaRespostaIa(['success' => false, 'errors' => [['code' => 10000]]]) === null);
+$muitosAlunos = $dadosIa;
+$muitosAlunos['alunos'] = array_map(fn($n) => ['id_aluno' => $n, 'nome_aluno' => "Aluno Real $n", 'id_sala' => 1, 'nome_sala' => '1A', 'cadastrado_em' => null], range(1, 50));
+$muitosAlunos['atrasos'] = array_fill_keys(range(1, 50), ['2027-03-01']);
+$muitosAlunos['citados'] = [50];
+[$contextoMuitos] = contextoParaIa($muitosAlunos);
+afirmar('assistente: no máximo 40 alunos na lista (mais o citado), com quantos ficaram de fora',
+    count($contextoMuitos['alunos']) === 41 && $contextoMuitos['alunos_com_ocorrencia_fora_da_lista'] === 10);
 
 // ---------- migrações automáticas ----------
 $migracoesReais = migracoesDoDiretorio(__DIR__ . '/../database/migrations');
