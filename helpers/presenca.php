@@ -14,15 +14,19 @@ require_once __DIR__ . '/avisos.php';
 const METODOS_PRESENCA = ['facial', 'digital', 'manual'];
 
 /**
+ * $momentoUtc: o horário em que a presença foi feita, quando não é agora
+ * (registro feito sem internet no desktop, helpers/registroOffline.php) -
+ * o dia letivo e registrada_em saem dele.
+ *
  * @return array{nova: bool, id_presenca: int, registrada_em: string, metodo: string}
- *   nova = false quando o aluno já tinha presença hoje (devolve a existente).
+ *   nova = false quando o aluno já tinha presença no dia (devolve a existente).
  */
-function registrarPresenca(PDO $conexao, int $idAluno, int $idCoordenacao, string $metodo, ?float $distancia = null): array {
-    $dia = hojeNaEscola();
+function registrarPresenca(PDO $conexao, int $idAluno, int $idCoordenacao, string $metodo, ?float $distancia = null, ?string $momentoUtc = null): array {
+    $dia = $momentoUtc === null ? hojeNaEscola() : dataNaEscola($momentoUtc);
 
     $insere = $conexao->prepare("
-        INSERT INTO tb_presenca (id_aluno, dia_letivo, metodo, id_coordenacao, distancia)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO tb_presenca (id_aluno, dia_letivo, metodo, id_coordenacao, distancia, registrada_em)
+        VALUES (?, ?, ?, ?, ?, COALESCE(?::timestamp, NOW()))
         ON CONFLICT (id_aluno, dia_letivo) WHERE cancelado_em IS NULL DO NOTHING
         RETURNING id_presenca, registrada_em, metodo
     ");
@@ -38,6 +42,7 @@ function registrarPresenca(PDO $conexao, int $idAluno, int $idCoordenacao, strin
         $insere->bindValue(3, $metodo);
         $insere->bindValue(4, $idCoordenacao);
         $insere->bindValue(5, $distancia === null ? null : round($distancia, 5));
+        $insere->bindValue(6, $momentoUtc);
         $insere->execute();
         $nova = $insere->fetch(PDO::FETCH_ASSOC);
         if ($nova) {
@@ -88,7 +93,10 @@ function dadosDoAluno(PDO $conexao, int $idAluno): array {
  * @return ?array{situacao: string, horario_turma: array, tolerancia_minutos: int, id_atraso: ?int, avisos: ?array}
  *         null quando não deu para conferir (a presença continua valendo)
  */
-function conferirEntradaDaPresenca(PDO $conexao, int $idAluno, int $idCoordenacao, int $idEscola, string $registradaEmUtc, string $metodo): ?array {
+function conferirEntradaDaPresenca(
+    PDO $conexao, int $idAluno, int $idCoordenacao, int $idEscola, string $registradaEmUtc, string $metodo, bool $enviadoComAtraso = false,
+    bool $refazendo = false
+): ?array {
     $local = (new DateTimeImmutable($registradaEmUtc, new DateTimeZone('UTC')))->setTimezone(fusoEscola());
     $data = $local->format('Y-m-d');
     $hora = $local->format('H:i');
@@ -114,10 +122,11 @@ function conferirEntradaDaPresenca(PDO $conexao, int $idAluno, int $idCoordenaca
         return $entrada;
     }
 
+    $momentoAtraso = $local->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
     try {
         $conexao->beginTransaction();
         $atraso = registrarEventoFrequencia(
-            $conexao, 'atraso', $idAluno, $idCoordenacao, $local->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
+            $conexao, 'atraso', $idAluno, $idCoordenacao, $momentoAtraso,
             null, "Registrada pela presença ($metodo) às $hora.", false, ['origem' => 'presenca']
         );
         $conexao->commit();
@@ -129,8 +138,14 @@ function conferirEntradaDaPresenca(PDO $conexao, int $idAluno, int $idCoordenaca
         return $entrada;
     }
     $entrada['id_atraso'] = $atraso['id'];
-    if (!$atraso['ja_existia']) {
-        $entrada['avisos'] = avisosDepoisDoRegistro($conexao, $idEscola, $idAluno, (string) ($turma['nome_aluno'] ?? ''), 'atraso', $atraso['data']);
+    // $refazendo: a requisição anterior desta presença (registro offline)
+    // gravou a entrada atrasada e morreu antes dos avisos. A entrada dela
+    // tem o horário exato da presença.
+    $daPropriaPresenca = $refazendo && (new DateTimeImmutable($atraso['data']))->format('Y-m-d H:i:s') === $momentoAtraso;
+    if (!$atraso['ja_existia'] || $daPropriaPresenca) {
+        $entrada['avisos'] = avisosDepoisDoRegistro(
+            $conexao, $idEscola, $idAluno, (string) ($turma['nome_aluno'] ?? ''), 'atraso', $atraso['data'], null, null, $enviadoComAtraso
+        );
     }
     return $entrada;
 }

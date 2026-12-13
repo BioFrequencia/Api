@@ -93,6 +93,13 @@ App (celular)     --HTTPS + HMAC-------->  API (Render)
    (`user/marcarFalta.php` responde 410; `tb_falta` guarda as antigas).
    A presença registrada pelo app depois da tolerância já vira a entrada
    atrasada (`origem = 'presenca'`), se a escola deixar a opção ligada.
+   Os registros do software desktop (migração 024,
+   `helpers/registroOffline.php`) levam um `id_local` (UUID): o reenvio do
+   mesmo `id_local` devolve o mesmo registro (`ja_registrado`), sem gravar
+   outro nem avisar a família de novo. Os que ficaram guardados no
+   computador sem conexão levam também `guardado_em` e o horário original,
+   aceito até 7 dias depois (só do desktop; a presença, só manual e num dia
+   de aula).
 5. **App de biometria da coordenação** (migração 006): roda nos tablets e
    celulares da escola, com a mesma conta da coordenação usada no site
    (`user/selectCoord.php` com `cliente: "app"` dá uma sessão de 12 h) e

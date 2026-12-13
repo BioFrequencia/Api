@@ -44,6 +44,7 @@ require_once __DIR__ . '/../helpers/asaas.php';
 require_once __DIR__ . '/../helpers/assinatura.php';
 require_once __DIR__ . '/../helpers/acesso.php';
 require_once __DIR__ . '/../helpers/assistenteIa.php';
+require_once __DIR__ . '/../helpers/registroOffline.php';
 
 $totalTestes = 0;
 $falhas = [];
@@ -2070,6 +2071,40 @@ foreach ($migracoesReais as $numeroMigracao => $arquivoMigracao) {
             problemaNaMigracaoAutomatica((string) file_get_contents($arquivoMigracao)) === null);
     }
 }
+
+// ---------- registros feitos sem internet (helpers/registroOffline.php) ----------
+afirmar('id_local: UUID v7 do .NET (minúsculas)', problemaNoIdLocal('019b1a2e-7c4d-7f00-8a1b-0123456789ab') === null);
+afirmar('id_local: maiúsculas também valem', problemaNoIdLocal('019B1A2E-7C4D-7F00-8A1B-0123456789AB') === null);
+afirmar('id_local: sem hífens é recusado', problemaNoIdLocal('019b1a2e7c4d7f008a1b0123456789ab') !== null);
+afirmar('id_local: com chaves é recusado', problemaNoIdLocal('{019b1a2e-7c4d-7f00-8a1b-0123456789ab}') !== null);
+afirmar('id_local: caractere fora do hexadecimal', problemaNoIdLocal('019b1a2e-7c4d-7f00-8a1b-0123456789ag') !== null);
+afirmar('id_local: número não é UUID', problemaNoIdLocal(12345) !== null);
+afirmar('id_local: injeção recusada', problemaNoIdLocal("019b1a2e-7c4d-7f00-8a1b-0123456789ab' OR 1=1") !== null);
+$agoraOffline = new DateTimeImmutable('2026-12-12 15:00:00', new DateTimeZone('UTC')); // 12h em São Paulo
+afirmar('momento offline: obrigatório com id_local', str_contains((string) problemaNoMomentoOffline(null, $agoraOffline), 'AAAA-MM-DD HH:MM'));
+afirmar('momento offline: de agora vale', problemaNoMomentoOffline('2026-12-12 15:00:00', $agoraOffline) === null);
+afirmar('momento offline: 6 dias atrás vale', problemaNoMomentoOffline('2026-12-06 15:00:00', $agoraOffline) === null);
+afirmar('momento offline: exatamente 7 dias vale', problemaNoMomentoOffline('2026-12-05 15:00:00', $agoraOffline) === null);
+afirmar('momento offline: 7 dias e 1 minuto é recusado', problemaNoMomentoOffline('2026-12-05 14:59:00', $agoraOffline) !== null);
+$foraDaJanela = (string) problemaNoMomentoOffline('2026-12-04 10:40:00', $agoraOffline);
+afirmar('momento offline: 8 dias atrás é recusado com a data local e o caminho da planilha',
+    str_contains($foraDaJanela, '7 dias') && str_contains($foraDaJanela, '04/12/2026 às 07:40') && str_contains($foraDaJanela, 'planilha'));
+afirmar('momento offline: o futuro (até +5 min) fica com lerMomentoDoEvento', problemaNoMomentoOffline('2026-12-12 15:04:00', $agoraOffline) === null);
+afirmar('aviso offline: 30 minutos depois ainda não leva o aviso de atraso', avisoOfflineAtrasado('2026-12-12 14:30:00', $agoraOffline) === false);
+afirmar('aviso offline: 31 minutos depois leva o aviso de atraso', avisoOfflineAtrasado('2026-12-12 14:29:00', $agoraOffline) === true);
+afirmar('aviso offline: na hora não leva', avisoOfflineAtrasado('2026-12-12 15:00:00', $agoraOffline) === false);
+afirmar('aviso offline: envio direto (sem guardado_em) nunca leva, mesmo com horário antigo', avisoOfflineAtrasado(null, $agoraOffline) === false);
+afirmar('guardado_em: UTC com segundos vale', guardadoEmUtc('2026-12-12 14:10:05', $agoraOffline) === '2026-12-12 14:10:05');
+afirmar('guardado_em: no futuro (relógio adiantado) vale agora', guardadoEmUtc('2026-12-12 15:20:00', $agoraOffline) === '2026-12-12 15:00:00');
+afirmar('guardado_em: sem os segundos é recusado', guardadoEmUtc('2026-12-12 14:10', $agoraOffline) === null);
+afirmar('guardado_em: data impossível é recusada', guardadoEmUtc('2026-02-30 10:00:00', $agoraOffline) === null);
+afirmar('guardado_em: número é recusado', guardadoEmUtc(1765548000, $agoraOffline) === null);
+$avisoAtrasado = mensagemAvisoRegistro('E.E. Teste', 'Ana', 'atraso', '2026-12-12', '07:40', 'Ônibus', null, true);
+afirmar('aviso com atraso: mostra o horário original e explica o atraso no fim',
+    str_contains($avisoAtrasado, 'entrada atrasada de Ana em 12/12/2026 às 07:40')
+    && str_ends_with($avisoAtrasado, 'Motivo: Ônibus. Aviso enviado com atraso: o registro ficou guardado no computador da escola até a conexão voltar.'));
+afirmar('aviso na hora: sem o texto do atraso', !str_contains(mensagemAvisoRegistro('E.E. Teste', 'Ana', 'atraso', '2026-12-12', '07:40', null, null), 'com atraso'));
+afirmar('migração 024 registrada para o health.php', (OBJETOS_POR_MIGRACAO['024'] ?? null) === ['tb_registro_offline', 'tb_registro_offline.pos_processado_em']);
 
 // ---------- resultado ----------
 $passou = $totalTestes - count($falhas);

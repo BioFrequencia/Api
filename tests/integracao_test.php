@@ -346,7 +346,7 @@ $pdo->exec("
              tb_sala, tb_sessao, tb_preferencia_coordenacao, tb_chamado_suporte, tb_coordenacao,
              tb_saida_antecipada, tb_aviso_limite, tb_calendario_escola, tb_configuracao_escola, tb_catalogo_escolas,
              tb_verificacao_email, tb_auditoria_registro, tb_canal_envio, tb_matricula, tb_backup_nome_aluno,
-             tb_contato_comercial, tb_assinatura, tb_evento_pagamento, tb_uso_assistente_ia
+             tb_contato_comercial, tb_assinatura, tb_evento_pagamento, tb_uso_assistente_ia, tb_registro_offline
              RESTART IDENTITY CASCADE
 ");
 $pdo->exec("DELETE FROM tb_escola WHERE id_escola <> 1");
@@ -3881,6 +3881,268 @@ $r = post('ia/perguntar.php', ['pergunta' => 'Quais turmas atrasam mais?'], $tBa
 verificar('limite total: a 9ª é 503 ia_indisponivel (limite_do_provedor) mesmo com a escola abaixo do limite dela, e nada vai à IA',
     $r['status'] === 503 && ($r['json']['dados']['codigo'] ?? '') === 'ia_indisponivel' && ($r['json']['dados']['motivo'] ?? '') === 'limite_do_provedor'
     && $usoIa($escola4) === 1 && $totalIa() === 8 && count($pedidosIa()) === $pedidosAntes, $r['texto']);
+
+// ------------------------------------------------------------ registros sem internet (migração 024)
+secao('Registros feitos sem internet no desktop (id_local)');
+// Escolas novas, para os registros daqui não mudarem as contas das seções
+// anteriores. Turma da manhã: 07:00 às 12:20, 10 minutos de tolerância.
+$escolaSemInternet = function (string $nome, string $email) use ($tokenNovo, $novoAluno): array {
+    $idEscola = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES (?) RETURNING id_escola", [$nome]);
+    $idConta = (int) valor("INSERT INTO tb_coordenacao (nome_coordenacao, email_coordenacao, senha_coordenacao, id_escola, papel, situacao, email_verificado_em)
+        VALUES (?, ?, ?, ?, 'gestor', 'ativo', NOW()) RETURNING id_coordenacao", ["Gestão $nome", $email, password_hash('Senha@123', PASSWORD_BCRYPT), $idEscola]);
+    $idSala = (int) valor("INSERT INTO tb_sala (nome_sala, periodo_sala, id_escola) VALUES ('9A', 'Matutino', ?) RETURNING id_sala", [$idEscola]);
+    return [$idEscola, $idConta, $tokenNovo($idConta), $idSala];
+};
+[$escolaOff, $idContaOff, $tOff, $salaOff] = $escolaSemInternet('Escola Sem Internet', 'gestao@offline.test');
+[$escolaOff2, , $tOff2, $salaOff2] = $escolaSemInternet('Escola Vizinha Sem Internet', 'gestao@offline2.test');
+$alunoOff = fn(string $token, int $sala, string $nome) => (int) ($novoAluno($token, $sala, $nome)['json']['dados']['id_aluno'] ?? 0);
+$olga = $alunoOff($tOff, $salaOff, 'Olga Offline');
+$paulo = $alunoOff($tOff, $salaOff, 'Paulo Offline');
+$rita = $alunoOff($tOff, $salaOff, 'Rita Offline');
+$sergio = $alunoOff($tOff, $salaOff, 'Sergio Offline');
+$ulisses = $alunoOff($tOff, $salaOff, 'Ulisses Offline');
+$vera = $alunoOff($tOff, $salaOff, 'Vera Offline');
+$tania = $alunoOff($tOff2, $salaOff2, 'Tania Vizinha');
+post('escola/salvarConfiguracao.php', ['aviso_cada_registro' => true], $tOff);
+$addResp($tOff, $olga, gerarCpf(201), '(11) 95555-0201', 'Feminino');
+$addResp($tOff, $paulo, gerarCpf(202), '(11) 95555-0202', 'Feminino');
+$addResp($tOff, $rita, gerarCpf(203), '(11) 95555-0203', 'Feminino');
+$addResp($tOff, $ulisses, gerarCpf(204), '(11) 95555-0204', 'Masculino');
+verificar('preparo: duas escolas, alunos e responsáveis', min($olga, $paulo, $rita, $sergio, $tania, $ulisses, $vera) > 0
+    && (int) valor("SELECT count(*) FROM tb_aluno_responsavel WHERE id_aluno IN (?, ?, ?, ?)", [$olga, $paulo, $rita, $ulisses]) === 4);
+
+$uuid = fn() => vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex(random_bytes(16)), 4));
+$desk = ['X-BioFrequencia-Cliente: desktop'];
+// guardado_em: o registro ficou na fila do desktop (sem conexão) e é enviado
+// agora; sem ele, é o envio direto, com internet.
+$fila = ['guardado_em' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->modify('-2 hours')->format('Y-m-d H:i:s')];
+$textoAtraso = 'Aviso enviado com atraso: o registro ficou guardado no computador da escola até a conexão voltar.';
+$limiteOff = (new DateTimeImmutable('today', $fuso))->modify('-6 days')->format('Y-m-d');
+$diasOff = array_values(array_filter($diasLetivos, fn($d) => $d >= $limiteOff));
+verificar('há dois dias de aula nos últimos 6 dias para os testes', count($diasOff) >= 2, $diasLetivos);
+[$dOff1, $dOff2] = $diasOff + [null, null];
+$avisosRegistro = fn(int $aluno, string $tipo) => (int) valor("SELECT count(*) FROM tb_notificacao WHERE id_aluno = ? AND tipo_aviso = ?", [$aluno, "registro_$tipo"]);
+$mapeamentos = fn(string $idLocal) => sql("SELECT id_escola, tipo, id_registro, id_coordenacao, momento_original FROM tb_registro_offline WHERE id_local = ?::uuid ORDER BY id_escola", [$idLocal]);
+$atrasoOff = fn(string $token, int $aluno, string $quando, ?string $idLocal, array $extra = [], array $cabecalhos = []) => post('user/marcarAtraso.php',
+    ['id_aluno' => $aluno, 'dta_atraso' => $quando] + ($idLocal === null ? [] : ['id_local' => $idLocal]) + $extra, $token, $cabecalhos);
+
+// Entrada atrasada: primeiro envio, reenvio e envios simultâneos.
+$idLocalOlga = $uuid();
+$r = $atrasoOff($tOff, $olga, "$dOff1 07:40", $idLocalOlga, ['motivo_atraso' => 'Chuva'] + $fila, $desk);
+$idAtrasoOlga = (int) ($r['json']['dados']['id_atraso'] ?? 0);
+verificar('primeiro envio com id_local: 200 com o registro, ja_registrado e ja_existia falsos', $r['status'] === 200 && $idAtrasoOlga > 0
+    && ($r['json']['dados']['ja_registrado'] ?? null) === false && ($r['json']['dados']['ja_existia'] ?? null) === false
+    && ($r['json']['dados']['id_local'] ?? '') === $idLocalOlga && ($r['json']['dados']['avisos']['registro']['enviados'] ?? 0) === 1, $r['texto']);
+verificar('o horário gravado é o original, não o do envio', valor("SELECT dta_atraso FROM tb_atraso WHERE id_atraso = ?", [$idAtrasoOlga]) === localParaUtcTeste("$dOff1 07:40"));
+$mapa = $mapeamentos($idLocalOlga);
+verificar('mapeamento: escola, tipo, registro, conta e momento original', count($mapa) === 1 && (int) $mapa[0]['id_escola'] === $escolaOff
+    && $mapa[0]['tipo'] === 'atraso' && (int) $mapa[0]['id_registro'] === $idAtrasoOlga && (int) $mapa[0]['id_coordenacao'] === $idContaOff
+    && $mapa[0]['momento_original'] === localParaUtcTeste("$dOff1 07:40"), $mapa);
+$enviosOlga = enviosWhatsapp('5511955550201');
+verificar('aviso à família: o horário original e o texto do atraso (guardado sem conexão)', count($enviosOlga) === 1
+    && str_contains((string) $enviosOlga[0]['texto'], dataBr($dOff1) . ' às 07:40')
+    && str_contains((string) $enviosOlga[0]['texto'], $textoAtraso), $enviosOlga);
+verificar('mapeamento: avisos dados por feitos', valor("SELECT pos_processado_em IS NOT NULL FROM tb_registro_offline WHERE id_local = ?::uuid", [$idLocalOlga]) === true);
+$r = $atrasoOff($tOff, $olga, "$dOff1 07:40", $idLocalOlga, ['motivo_atraso' => 'Chuva'] + $fila, $desk);
+verificar('reenvio com o mesmo id_local: 200, o mesmo registro, ja_registrado e sem avisos', $r['status'] === 200
+    && ($r['json']['dados']['id_atraso'] ?? 0) === $idAtrasoOlga && ($r['json']['dados']['dta_atraso'] ?? '') === localParaUtcTeste("$dOff1 07:40")
+    && ($r['json']['dados']['ja_registrado'] ?? null) === true && array_key_exists('avisos', $r['json']['dados'] ?? []) && $r['json']['dados']['avisos'] === null, $r['texto']);
+verificar('reenvio: uma entrada só, um mapeamento e nenhum aviso a mais', (int) valor("SELECT count(*) FROM tb_atraso WHERE id_aluno = ?", [$olga]) === 1
+    && count($mapeamentos($idLocalOlga)) === 1 && count(enviosWhatsapp('5511955550201')) === 1 && $avisosRegistro($olga, 'atraso') === 1);
+
+$idLocalPaulo = $uuid();
+$corrida = paralelo(array_fill(0, 4, ['user/marcarAtraso.php', ['id_aluno' => $paulo, 'dta_atraso' => "$dOff1 07:50", 'id_local' => $idLocalPaulo], $tOff]));
+// Quem chega enquanto o primeiro ainda avisa a família recebe 503
+// registro_em_processamento (o desktop reenvia depois); os outros, o mesmo registro.
+$aceitosCorrida = array_filter($corrida, fn($resposta) => $resposta['status'] === 200);
+$emProcessamento = array_filter($corrida, fn($resposta) => $resposta['status'] === 503
+    && ($resposta['json']['dados']['codigo'] ?? '') === 'registro_em_processamento');
+$idsCorrida = array_unique(array_map(fn($resposta) => $resposta['json']['dados']['id_atraso'] ?? 0, $aceitosCorrida));
+$novosCorrida = count(array_filter($corrida, fn($resposta) => ($resposta['json']['dados']['ja_registrado'] ?? null) === false));
+verificar('4 envios simultâneos do mesmo id_local: um só gravou; os outros recebem o mesmo registro ou 503 em processamento',
+    count($aceitosCorrida) + count($emProcessamento) === 4 && count($idsCorrida) === 1 && reset($idsCorrida) > 0 && $novosCorrida === 1,
+    array_column($corrida, 'texto'));
+verificar('envios simultâneos: uma linha, um mapeamento e um aviso', (int) valor("SELECT count(*) FROM tb_atraso WHERE id_aluno = ?", [$paulo]) === 1
+    && count($mapeamentos($idLocalPaulo)) === 1 && count(enviosWhatsapp('5511955550202')) === 1 && $avisosRegistro($paulo, 'atraso') === 1);
+
+// Outro id_local: no mesmo dia é a entrada que já existe (200, não 409); noutro dia, um registro novo.
+$idLocalOlga2 = $uuid();
+$r = $atrasoOff($tOff, $olga, "$dOff1 08:10", $idLocalOlga2, [], $desk);
+verificar('outro id_local no mesmo dia: 200 com ja_existia e a entrada que já existia, sem avisos', $r['status'] === 200
+    && ($r['json']['dados']['ja_existia'] ?? null) === true && ($r['json']['dados']['ja_registrado'] ?? null) === false
+    && ($r['json']['dados']['id_atraso'] ?? 0) === $idAtrasoOlga && array_key_exists('avisos', $r['json']['dados'] ?? []) && $r['json']['dados']['avisos'] === null
+    && count(enviosWhatsapp('5511955550201')) === 1, $r['texto']);
+verificar('ja_existia: o id_local fica ligado à entrada que já existia', (int) ($mapeamentos($idLocalOlga2)[0]['id_registro'] ?? 0) === $idAtrasoOlga);
+$r = $atrasoOff($tOff, $olga, "$dOff2 07:40", $uuid(), [], $desk);
+verificar('outro id_local noutro dia: um registro novo', $r['status'] === 200 && ($r['json']['dados']['id_atraso'] ?? 0) > $idAtrasoOlga
+    && ($r['json']['dados']['ja_registrado'] ?? null) === false && (int) valor("SELECT count(*) FROM tb_atraso WHERE id_aluno = ?", [$olga]) === 2, $r['texto']);
+
+// O mesmo id_local em outra escola é outro registro.
+$r = $atrasoOff($tOff2, $tania, "$dOff1 07:40", $idLocalOlga, [], $desk);
+verificar('o mesmo id_local em outra escola: registro próprio, independente', $r['status'] === 200
+    && ($r['json']['dados']['ja_registrado'] ?? null) === false && ($r['json']['dados']['id_atraso'] ?? 0) !== $idAtrasoOlga
+    && count($mapeamentos($idLocalOlga)) === 2, [$r['texto'], $mapeamentos($idLocalOlga)]);
+$r = $atrasoOff($tOff2, $olga, "$dOff2 08:00", $uuid(), [], $desk);
+verificar('id_local não abre o aluno de outra escola: 404', $r['status'] === 404, $r['texto']);
+
+// O aluno saiu da escola depois do registro: o reenvio ainda recebe o próprio registro.
+sql("UPDATE tb_aluno SET situacao_aluno = 'transferido' WHERE id_aluno = ?", [$olga]);
+$r = $atrasoOff($tOff, $olga, "$dOff1 07:40", $idLocalOlga, [], $desk);
+verificar('reenvio depois que o aluno saiu: 200 com o registro original (não 409)', $r['status'] === 200
+    && ($r['json']['dados']['id_atraso'] ?? 0) === $idAtrasoOlga && ($r['json']['dados']['ja_registrado'] ?? null) === true, $r['texto']);
+$r = $atrasoOff($tOff, $olga, "$dOff2 09:00", $uuid(), [], $desk);
+verificar('registro novo de aluno que saiu: continua 409', $r['status'] === 409, $r['texto']);
+sql("UPDATE tb_aluno SET situacao_aluno = 'ativo' WHERE id_aluno = ?", [$olga]);
+$r = post('user/marcarSaida.php', ['id_aluno' => $olga, 'dta_saida' => "$dOff1 10:00", 'id_local' => $idLocalOlga], $tOff, $desk);
+verificar('id_local de uma entrada usado numa saída: 409 id_local_em_uso, nada gravado', $r['status'] === 409
+    && ($r['json']['dados']['codigo'] ?? '') === 'id_local_em_uso' && (int) valor("SELECT count(*) FROM tb_saida_antecipada WHERE id_aluno = ?", [$olga]) === 0, $r['texto']);
+$r = $atrasoOff($tOff, $paulo, "$dOff1 07:40", $idLocalOlga, [], $desk);
+verificar('id_local de outro aluno: 409 id_local_em_uso', $r['status'] === 409 && ($r['json']['dados']['codigo'] ?? '') === 'id_local_em_uso', $r['texto']);
+
+// Validação do id_local e do momento.
+$diaVencido = (new DateTimeImmutable('today', $fuso))->modify('-8 days')->format('Y-m-d');
+$r = $atrasoOff($tOff, $sergio, "$diaVencido 08:00", $uuid(), $fila, $desk);
+verificar('registro guardado de 8 dias atrás: 422 fora_da_janela_offline, pedindo a planilha', $r['status'] === 422
+    && ($r['json']['dados']['codigo'] ?? '') === 'fora_da_janela_offline' && str_contains($r['json']['mensagem'] ?? '', 'planilha'), $r['texto']);
+$r = post('user/marcarAtraso.php', ['id_aluno' => $sergio, 'id_local' => $uuid()] + $fila, $tOff, $desk);
+verificar('registro guardado sem a data e a hora: 422 momento_obrigatorio', $r['status'] === 422 && ($r['json']['dados']['codigo'] ?? '') === 'momento_obrigatorio', $r['texto']);
+$r = $atrasoOff($tOff, $sergio, "$dOff1 07:40", $uuid(), $fila);
+verificar('guardado_em fora do desktop: 422 no campo guardado_em', $r['status'] === 422 && ($r['json']['dados']['campo'] ?? '') === 'guardado_em', $r['texto']);
+$r = $atrasoOff($tOff, $sergio, "$dOff1 07:40", null, $fila, $desk);
+verificar('guardado_em sem id_local: 422 no campo guardado_em', $r['status'] === 422 && ($r['json']['dados']['campo'] ?? '') === 'guardado_em', $r['texto']);
+$r = $atrasoOff($tOff, $sergio, "$dOff1 07:40", $uuid(), ['guardado_em' => 'ontem'], $desk);
+verificar('guardado_em inválido: 422 no campo guardado_em', $r['status'] === 422 && ($r['json']['dados']['campo'] ?? '') === 'guardado_em', $r['texto']);
+$r = $atrasoOff($tOff, $sergio, '2099-01-05 08:00', $uuid(), [], $desk);
+verificar('id_local com data no futuro: 422', $r['status'] === 422, $r['texto']);
+$r = $atrasoOff($tOff, $sergio, "$dOff1 07:40", 'nao-e-uuid', [], $desk);
+verificar('id_local inválido: 422 no campo id_local', $r['status'] === 422 && ($r['json']['dados']['campo'] ?? '') === 'id_local', $r['texto']);
+verificar('recusados: nada gravado', (int) valor("SELECT count(*) FROM tb_atraso WHERE id_aluno = ?", [$sergio]) === 0);
+
+// Envio direto do desktop (com internet): id_local sem guardado_em segue as
+// regras de sempre - sem a janela de 7 dias e sem o texto do atraso no aviso.
+$diaAntigo = $diasLetivos[5];
+$r = $atrasoOff($tOff, $sergio, "$diaAntigo 08:00", $uuid(), [], $desk);
+verificar("envio direto com id_local de um dia antigo ($diaAntigo): 200, sem a janela offline", $r['status'] === 200
+    && ($r['json']['dados']['ja_registrado'] ?? null) === false, $r['texto']);
+$r = $atrasoOff($tOff, $ulisses, "$dOff2 07:40", $uuid(), [], $desk);
+$enviosUlisses = enviosWhatsapp('5511955550204');
+verificar('envio direto com horário lançado depois: o aviso não diz que a escola estava sem conexão', $r['status'] === 200 && count($enviosUlisses) === 1
+    && str_contains((string) $enviosUlisses[0]['texto'], '07:40') && !str_contains((string) $enviosUlisses[0]['texto'], 'com atraso'), [$r['texto'], $enviosUlisses]);
+
+// Sem id_local, nada muda (site e desktop).
+$r = $atrasoOff($tOff, $sergio, "$dOff1 07:50", null, [], $desk);
+verificar('desktop sem id_local: 200 como antes, sem os campos novos', $r['status'] === 200 && ($r['json']['dados']['id_atraso'] ?? 0) > 0
+    && !array_key_exists('ja_registrado', $r['json']['dados'] ?? []) && !array_key_exists('id_local', $r['json']['dados'] ?? []), $r['texto']);
+$r = $atrasoOff($tOff, $sergio, "$dOff1 08:00", null);
+verificar('site sem id_local: a segunda entrada do dia continua 409', $r['status'] === 409, $r['texto']);
+
+// Saída antecipada.
+$idLocalSaida = $uuid();
+$corpoSaida = ['id_aluno' => $paulo, 'dta_saida' => "$dOff1 10:00", 'retirado_por' => 'Avó', 'id_local' => $idLocalSaida];
+$r = post('user/marcarSaida.php', $corpoSaida, $tOff, $desk);
+$idSaidaPaulo = (int) ($r['json']['dados']['id_saida'] ?? 0);
+verificar('saída com id_local: 200 com o horário original', $r['status'] === 200 && $idSaidaPaulo > 0
+    && ($r['json']['dados']['ja_registrado'] ?? null) === false
+    && valor("SELECT dta_saida FROM tb_saida_antecipada WHERE id_saida = ?", [$idSaidaPaulo]) === localParaUtcTeste("$dOff1 10:00"), $r['texto']);
+$r = post('user/marcarSaida.php', $corpoSaida, $tOff, $desk);
+verificar('reenvio da saída: o mesmo registro, uma linha e um aviso', $r['status'] === 200 && ($r['json']['dados']['id_saida'] ?? 0) === $idSaidaPaulo
+    && ($r['json']['dados']['ja_registrado'] ?? null) === true && (int) valor("SELECT count(*) FROM tb_saida_antecipada WHERE id_aluno = ?", [$paulo]) === 1
+    && $avisosRegistro($paulo, 'saida') === 1 && ($mapeamentos($idLocalSaida)[0]['tipo'] ?? '') === 'saida', $r['texto']);
+$r = post('user/marcarSaida.php', ['id_aluno' => $paulo, 'dta_saida' => "$dOff1 11:00", 'id_local' => $uuid()], $tOff, $desk);
+verificar('outra saída com outro id_local no mesmo dia: 200 ja_existia', $r['status'] === 200
+    && ($r['json']['dados']['ja_existia'] ?? null) === true && ($r['json']['dados']['id_saida'] ?? 0) === $idSaidaPaulo, $r['texto']);
+
+// Presença com o horário original: dia letivo, entrada atrasada e reenvio.
+$idLocalPresenca = $uuid();
+$corpoPresenca = ['id_aluno' => $rita, 'metodo' => 'manual', 'id_local' => $idLocalPresenca, 'momento' => "$dOff1 07:45"] + $fila;
+$r = post('presenca/registrar.php', $corpoPresenca, $tOff, $desk);
+$idPresencaRita = (int) ($r['json']['dados']['presenca']['id_presenca'] ?? 0);
+$idAtrasoRita = (int) ($r['json']['dados']['entrada']['id_atraso'] ?? 0);
+verificar('presença de outro dia com id_local: 201 com o horário original e a entrada atrasada', $r['status'] === 201 && $idPresencaRita > 0
+    && ($r['json']['dados']['presenca']['registrada_em'] ?? '') === localParaUtcTeste("$dOff1 07:45")
+    && ($r['json']['dados']['entrada']['situacao'] ?? '') === 'atrasada' && $idAtrasoRita > 0 && ($r['json']['dados']['ja_registrado'] ?? null) === false, $r['texto']);
+verificar('presença: dia letivo do momento e a entrada atrasada no horário original', valor("SELECT dia_letivo FROM tb_presenca WHERE id_presenca = ?", [$idPresencaRita]) === $dOff1
+    && valor("SELECT dta_atraso || '|' || origem FROM tb_atraso WHERE id_atraso = ?", [$idAtrasoRita]) === localParaUtcTeste("$dOff1 07:45") . '|presenca');
+$enviosRita = enviosWhatsapp('5511955550203');
+verificar('presença: um aviso da entrada atrasada, com o horário original e o texto do atraso', count($enviosRita) === 1
+    && str_contains((string) $enviosRita[0]['texto'], '07:45') && str_contains((string) $enviosRita[0]['texto'], $textoAtraso), $enviosRita);
+$r = post('presenca/registrar.php', $corpoPresenca, $tOff, $desk);
+verificar('reenvio da presença: 200, a mesma presença, sem conferir a entrada de novo', $r['status'] === 200
+    && ($r['json']['dados']['presenca']['id_presenca'] ?? 0) === $idPresencaRita && ($r['json']['dados']['ja_registrado'] ?? null) === true
+    && array_key_exists('entrada', $r['json']['dados'] ?? []) && $r['json']['dados']['entrada'] === null, $r['texto']);
+verificar('reenvio da presença: uma presença, uma entrada e um aviso', (int) valor("SELECT count(*) FROM tb_presenca WHERE id_aluno = ?", [$rita]) === 1
+    && (int) valor("SELECT count(*) FROM tb_atraso WHERE id_aluno = ?", [$rita]) === 1 && count(enviosWhatsapp('5511955550203')) === 1);
+$r = post('presenca/registrar.php', ['id_aluno' => $rita, 'metodo' => 'manual', 'id_local' => $uuid(), 'momento' => "$dOff1 09:00"] + $fila, $tOff, $desk);
+verificar('outra presença no mesmo dia com outro id_local: 200 ja_existia com a presença que existia', $r['status'] === 200
+    && ($r['json']['dados']['ja_existia'] ?? null) === true && ($r['json']['dados']['presenca']['id_presenca'] ?? 0) === $idPresencaRita, $r['texto']);
+$r = post('presenca/registrar.php', ['id_aluno' => $sergio, 'metodo' => 'manual', 'momento' => "$dOff2 07:30"], $tOff, $desk);
+verificar('presença com momento sem id_local: 422 (o site não registra presença de outro dia)', $r['status'] === 422
+    && ($r['json']['dados']['campo'] ?? '') === 'momento', $r['texto']);
+$r = post('presenca/registrar.php', ['id_aluno' => $sergio, 'metodo' => 'manual', 'id_local' => $uuid(), 'momento' => "$diaVencido 07:30"] + $fila, $tOff, $desk);
+verificar('presença guardada de 8 dias atrás: 422 fora_da_janela_offline', $r['status'] === 422 && ($r['json']['dados']['codigo'] ?? '') === 'fora_da_janela_offline', $r['texto']);
+$r = post('presenca/registrar.php', ['id_aluno' => $sergio, 'metodo' => 'manual', 'id_local' => $uuid(), 'momento' => "$dOff2 07:30"], $tOff, $desk);
+verificar('presença com momento e id_local, mas sem guardado_em (envio direto): 422 no campo momento', $r['status'] === 422
+    && ($r['json']['dados']['campo'] ?? '') === 'momento', $r['texto']);
+$r = post('presenca/registrar.php', ['id_aluno' => $sergio, 'metodo' => 'manual', 'id_local' => $uuid(), 'momento' => "$dOff2 07:30"] + $fila, $tOff);
+verificar('presença guardada fora do desktop (site ou app com um UUID qualquer): 422 no campo guardado_em', $r['status'] === 422
+    && ($r['json']['dados']['campo'] ?? '') === 'guardado_em', $r['texto']);
+$r = post('presenca/registrar.php', ['id_aluno' => $sergio, 'metodo' => 'digital', 'id_local' => $uuid(), 'momento' => "$dOff2 07:30"] + $fila, $tOff, $desk);
+verificar('presença guardada com metodo digital: 422 no campo metodo', $r['status'] === 422 && ($r['json']['dados']['campo'] ?? '') === 'metodo', $r['texto']);
+$r = post('presenca/registrar.php', ['id_aluno' => $sergio, 'metodo' => 'manual', 'id_local' => $uuid(), 'momento' => "$sabado 08:00"] + $fila, $tOff, $desk);
+verificar('presença guardada num sábado: 422 sem aula, nada gravado', $r['status'] === 422 && str_contains($r['json']['mensagem'] ?? '', 'sábado')
+    && (int) valor("SELECT count(*) FROM tb_presenca WHERE id_aluno = ? AND dia_letivo = ?", [$sergio, $sabado]) === 0, $r['texto']);
+$idLocalVera = $uuid();
+$r = post('presenca/registrar.php', ['id_aluno' => $vera, 'metodo' => 'manual', 'id_local' => $idLocalVera], $tOff, $desk);
+verificar('presença direta com id_local (com internet): hoje, no horário do servidor, com o mapeamento', $r['status'] === 201
+    && ($r['json']['dados']['ja_registrado'] ?? null) === false && valor("SELECT dia_letivo FROM tb_presenca WHERE id_aluno = ?", [$vera]) === $hoje
+    && abs(strtotime((string) ($r['json']['dados']['presenca']['registrada_em'] ?? '') . ' UTC') - time()) < 120
+    && valor("SELECT pos_processado_em IS NOT NULL FROM tb_registro_offline WHERE id_local = ?::uuid", [$idLocalVera]) === true, $r['texto']);
+$r = post('presenca/registrar.php', ['id_aluno' => $sergio, 'metodo' => 'manual'], $tOff);
+verificar('presença sem id_local: como antes (hoje, sem os campos novos)', in_array($r['status'], [200, 201], true)
+    && !array_key_exists('ja_registrado', $r['json']['dados'] ?? []) && valor("SELECT dia_letivo FROM tb_presenca WHERE id_aluno = ?", [$sergio]) === $hoje, $r['texto']);
+
+// A primeira requisição morreu depois de gravar e antes dos avisos: o reenvio os refaz.
+// O mesmo id_local de Olga também existe na escola vizinha: só a linha desta escola muda.
+$posPendente = fn(string $idLocal, string $iniciado) => sql(
+    "UPDATE tb_registro_offline SET pos_processado_em = NULL, pos_iniciado_em = NOW() - ?::interval WHERE id_escola = ? AND id_local = ?::uuid",
+    [$iniciado, $escolaOff, $idLocal]);
+$avisosOlgaAntes = count(enviosWhatsapp('5511955550201'));
+$posPendente($idLocalOlga, '0 minutes');
+$r = $atrasoOff($tOff, $olga, "$dOff1 07:40", $idLocalOlga, ['motivo_atraso' => 'Chuva'] + $fila, $desk);
+verificar('reenvio com os avisos ainda em andamento (menos de 2 min): 503 registro_em_processamento, sem aviso', $r['status'] === 503
+    && ($r['json']['dados']['codigo'] ?? '') === 'registro_em_processamento' && count(enviosWhatsapp('5511955550201')) === $avisosOlgaAntes, $r['texto']);
+$posPendente($idLocalOlga, '5 minutes');
+$r = $atrasoOff($tOff, $olga, "$dOff1 07:40", $idLocalOlga, ['motivo_atraso' => 'Chuva'] + $fila, $desk);
+$enviosOlga = enviosWhatsapp('5511955550201');
+verificar('reenvio depois que a primeira requisição morreu: ja_registrado, o aviso sai (com o motivo) e fica dado por feito', $r['status'] === 200
+    && ($r['json']['dados']['ja_registrado'] ?? null) === true && ($r['json']['dados']['avisos']['registro']['enviados'] ?? 0) === 1
+    && count($enviosOlga) === $avisosOlgaAntes + 1 && str_contains((string) end($enviosOlga)['texto'], 'Chuva')
+    && valor("SELECT pos_processado_em IS NOT NULL FROM tb_registro_offline WHERE id_escola = ? AND id_local = ?::uuid", [$escolaOff, $idLocalOlga]) === true,
+    [$r['texto'], $avisosOlgaAntes, count($enviosOlga)]);
+$r = $atrasoOff($tOff, $olga, "$dOff1 07:40", $idLocalOlga, ['motivo_atraso' => 'Chuva'] + $fila, $desk);
+verificar('reenvio seguinte: sem avisos de novo', $r['status'] === 200 && $r['json']['dados']['avisos'] === null && count(enviosWhatsapp('5511955550201')) === $avisosOlgaAntes + 1, $r['texto']);
+$posPendente($idLocalPresenca, '5 minutes');
+$r = post('presenca/registrar.php', $corpoPresenca, $tOff, $desk);
+verificar('presença: o reenvio refaz a conferência da entrada e avisa da entrada atrasada que a primeira requisição gravou', $r['status'] === 200
+    && ($r['json']['dados']['ja_registrado'] ?? null) === true && ($r['json']['dados']['entrada']['id_atraso'] ?? 0) === $idAtrasoRita
+    && count(enviosWhatsapp('5511955550203')) === 2 && (int) valor("SELECT count(*) FROM tb_atraso WHERE id_aluno = ?", [$rita]) === 1, $r['texto']);
+
+// O desktop guarda a fila por escola: o login e o perfil trazem id_escola.
+$r = post('user/selectCoord.php', ['email' => 'gestao@offline.test', 'senha' => 'Senha@123']);
+verificar('login traz id_escola', $r['status'] === 200 && ($r['json']['dados']['id_escola'] ?? 0) === $escolaOff, $r['texto']);
+$r = post('conta/perfil.php', [], $tOff, $desk);
+verificar('perfil traz id_escola', $r['status'] === 200 && ($r['json']['dados']['id_escola'] ?? 0) === $escolaOff, $r['texto']);
+
+// A migração roda de novo sem erro e sem mexer no que já está gravado.
+$antesMigracao = (int) valor("SELECT count(*) FROM tb_registro_offline");
+try {
+    $pdo->exec((string) file_get_contents($raizDoCodigo . '/database/migrations/024_registros_offline.sql'));
+    $erroMigracao = null;
+} catch (PDOException $erro) {
+    $erroMigracao = $erro->getMessage();
+}
+verificar('migração 024 roda de novo sem erro e sem apagar os mapeamentos', $erroMigracao === null
+    && (int) valor("SELECT count(*) FROM tb_registro_offline") === $antesMigracao && $antesMigracao > 0, $erroMigracao);
 
 // ------------------------------------------------------------ resultado
 $passaram = $total - count($falhas);
