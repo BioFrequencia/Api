@@ -346,7 +346,8 @@ $pdo->exec("
              tb_sala, tb_sessao, tb_preferencia_coordenacao, tb_chamado_suporte, tb_coordenacao,
              tb_saida_antecipada, tb_aviso_limite, tb_calendario_escola, tb_configuracao_escola, tb_catalogo_escolas,
              tb_verificacao_email, tb_auditoria_registro, tb_canal_envio, tb_matricula, tb_backup_nome_aluno,
-             tb_contato_comercial, tb_assinatura, tb_evento_pagamento, tb_uso_assistente_ia
+             tb_contato_comercial, tb_assinatura, tb_evento_pagamento, tb_codigo_familia, tb_pedido_codigo_familia,
+             tb_sessao_familia, tb_uso_assistente_ia
              RESTART IDENTITY CASCADE
 ");
 $pdo->exec("DELETE FROM tb_escola WHERE id_escola <> 1");
@@ -3740,6 +3741,335 @@ verificar('Pro com 15 contas ativas: aprovar a 16ª é 409 limite_de_contas (lim
     && ($r['json']['dados']['codigo'] ?? '') === 'limite_de_contas' && ($r['json']['dados']['limite'] ?? 0) === 15
     && ($r['json']['dados']['em_uso'] ?? 0) === 15 && $situacaoDaConta($idPendente2Anual) === 'pendente', $r['texto']);
 
+// ------------------------------------------------------------ app da família (migração 023)
+secao('App BioFrequência Família: escolas liberadas, código por e-mail e só os próprios filhos');
+// A API com a cobrança ligada tem FAMILIA_ATIVA=1, que ali não vale (só o Pro);
+// a sem a cobrança não tem: o app fica desligado (o padrão).
+$redeFamilia = '203.0.113.10';
+$naFamilia = fn(string $caminho, array $corpo = [], ?string $token = null, ?string $rede = null) =>
+    naApiComCobranca(fn() => post($caminho, $corpo, $token, ['X-Forwarded-For: ' . ($rede ?? $redeFamilia)]));
+$semCobrancaFamilia = fn(string $caminho, array $corpo = [], ?string $token = null) =>
+    post($caminho, $corpo, $token, ['X-Forwarded-For: ' . $redeFamilia]);
+$liberarPedidos = function (): void {
+    sql("DELETE FROM tb_pedido_codigo_familia");
+    sql("DELETE FROM tb_tentativa_login");
+};
+/** O código do e-mail de número $antes (0 = o primeiro) para o endereço, esperando o envio (sai depois da resposta). */
+$codigoFamilia = function (string $email, int $antes): string {
+    for ($i = 0; $i < 50 && count(emailsPara($email)) <= $antes; $i++) {
+        usleep(100000);
+    }
+    $mensagem = array_values(emailsPara($email))[$antes] ?? [];
+    return preg_match('/\n(\d{6})\n/', (string) ($mensagem['texto'] ?? ''), $m) ? $m[1] : '';
+};
+$esperarSemEmail = function (string $email, int $antes): bool {
+    usleep(1500000);
+    return count(emailsPara($email)) === $antes;
+};
+
+$escolaFamPro = (int) valor("INSERT INTO tb_escola (nome_escola, municipio) VALUES ('Escola Família Pro', 'Campinas') RETURNING id_escola");
+$escolaFamBasico = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Escola Família Básico') RETURNING id_escola");
+sql("INSERT INTO tb_assinatura (id_escola, plano, situacao) VALUES (?, 'pro', 'cortesia')", [$escolaFamPro]);
+sql("INSERT INTO tb_assinatura (id_escola, plano, situacao, pago_ate) VALUES (?, 'basico', 'ativa', ?)", [$escolaFamBasico, $diaLocal(30)]);
+$coordFam = fn(int $idEscola, string $email) => (int) valor("INSERT INTO tb_coordenacao
+    (nome_coordenacao, email_coordenacao, senha_coordenacao, id_escola, papel, situacao, email_verificado_em)
+    VALUES (?, ?, ?, ?, 'gestor', 'ativo', NOW()) RETURNING id_coordenacao", ["Gestão $email", $email, password_hash('Senha@123', PASSWORD_BCRYPT), $idEscola]);
+$idCoordFamPro = $coordFam($escolaFamPro, 'gestao@familiapro.test');
+$idCoordFamBasico = $coordFam($escolaFamBasico, 'gestao@familiabasico.test');
+$salaFamPro = (int) valor("INSERT INTO tb_sala (nome_sala, periodo_sala, id_escola) VALUES ('5A', 'Matutino', ?) RETURNING id_sala", [$escolaFamPro]);
+$salaFamBasico = (int) valor("INSERT INTO tb_sala (nome_sala, periodo_sala, id_escola) VALUES ('3B', 'Vespertino', ?) RETURNING id_sala", [$escolaFamBasico]);
+$alunoFam = fn(string $nome, int $sala, string $situacao = 'ativo') => (int) valor("INSERT INTO tb_aluno (nome_aluno, id_sala, genero_aluno, situacao_aluno)
+    VALUES (?, ?, 'Indefinido', ?) RETURNING id_aluno", [$nome, $sala, $situacao]);
+$filhoPro = $alunoFam('LUIZA FAMÍLIA', $salaFamPro);
+$filhoPro2 = $alunoFam('PEDRO FAMÍLIA', $salaFamPro);
+$filhoBasico = $alunoFam('RAFAEL FAMÍLIA', $salaFamBasico);
+$alunoDeOutro = $alunoFam('OUTRA CRIANÇA', $salaFamPro);
+$exAlunoFam = $alunoFam('JÚLIA TRANSFERIDA', $salaFamPro, 'transferido');
+$respFam = function (string $nome, string $cpf, ?string $email, int $idEscola, array $alunos) {
+    $id = (int) valor("INSERT INTO tb_responsavel (nome_responsavel, cpf_responsavel, email_responsavel, genero_responsavel, canal_preferido, id_escola)
+        VALUES (?, ?, ?, 'Feminino', ?, ?) RETURNING id_responsavel", [$nome, $cpf, $email, $email === null ? 'whatsapp' : 'email', $idEscola]);
+    foreach ($alunos as $idAluno) {
+        sql("INSERT INTO tb_aluno_responsavel (id_aluno, id_responsavel, parentesco) VALUES (?, ?, 'mãe')", [$idAluno, $id]);
+    }
+    return $id;
+};
+$cpfFam = gerarCpf(900);
+$cpfFamFormatado = substr($cpfFam, 0, 3) . '.' . substr($cpfFam, 3, 3) . '.' . substr($cpfFam, 6, 3) . '-' . substr($cpfFam, 9);
+$cpfOutroFam = gerarCpf(901);
+$cpfSoBasico = gerarCpf(902);
+$cpfSemEmail = gerarCpf(903);
+$cpfInexistente = gerarCpf(904);
+// A mesma mãe (mesmo CPF) nas duas escolas, com um e-mail em cada uma.
+$respFamPro = $respFam('Maria Família', $cpfFam, 'maria@familia.test', $escolaFamPro, [$filhoPro, $filhoPro2, $exAlunoFam]);
+$respFamBasico = $respFam('Maria Família', $cpfFam, 'maria.basico@familia.test', $escolaFamBasico, [$filhoBasico]);
+$respOutroFam = $respFam('Outra Mãe', $cpfOutroFam, 'outra@familia.test', $escolaFamPro, [$alunoDeOutro]);
+$respFam('Só Básico', $cpfSoBasico, 'sobasico@familia.test', $escolaFamBasico, [$filhoBasico]);
+$respFam('Sem E-mail', $cpfSemEmail, null, $escolaFamPro, [$alunoDeOutro]);
+
+[$dFam1, $dFam2] = [$diasLetivos[0], $diasLetivos[1]];
+$atrasoFam = fn(int $aluno, int $coord, string $quando, ?string $motivo = null, bool $cancelado = false) => (int) valor("INSERT INTO tb_atraso
+    (id_aluno, id_coordenacao, dta_atraso, motivo_atraso, observacao_atraso, cancelado_em) VALUES (?, ?, ?, ?, 'Nota interna da escola', ?) RETURNING id_atraso",
+    [$aluno, $coord, localParaUtcTeste($quando), $motivo, $cancelado ? gmdate('Y-m-d H:i:s') : null]);
+$atrasoVisivel = $atrasoFam($filhoPro, $idCoordFamPro, "$dFam1 07:40", 'Ônibus atrasou');
+$atrasoFam($filhoPro, $idCoordFamPro, "$dFam2 07:50", 'Cancelado pela escola', true);
+$atrasoAntigo = $atrasoFam($filhoPro, $idCoordFamPro, $diaLocal(-60) . ' 07:35');
+$atrasoFam($alunoDeOutro, $idCoordFamPro, "$dFam1 07:45");
+$atrasoFam($filhoBasico, $idCoordFamBasico, "$dFam1 13:20");
+sql("INSERT INTO tb_saida_antecipada (id_aluno, id_coordenacao, dta_saida, motivo_saida, justificado_saida, observacao_saida, retirado_por)
+    VALUES (?, ?, ?, 'Consulta médica', true, 'Nota interna da escola', 'Maria (mãe)')", [$filhoPro, $idCoordFamPro, localParaUtcTeste("$dFam2 10:15")]);
+sql("INSERT INTO tb_presenca (id_aluno, dia_letivo, registrada_em, metodo, id_coordenacao) VALUES (?, ?, ?, 'facial', ?)",
+    [$filhoPro, $dFam1, localParaUtcTeste("$dFam1 07:40"), $idCoordFamPro]);
+sql("INSERT INTO tb_presenca (id_aluno, dia_letivo, registrada_em, metodo, id_coordenacao) VALUES (?, ?, ?, 'manual', ?)",
+    [$filhoPro2, $dFam1, localParaUtcTeste("$dFam1 07:00"), $idCoordFamPro]);
+$avisoFam = fn(int $aluno, int $resp, string $mensagem, string $status, string $canal) => sql("INSERT INTO tb_notificacao
+    (id_aluno, id_responsavel, mensagem, status_notificacao, canal, tipo_aviso, data_envio_notificacao, assunto)
+    VALUES (?, ?, ?, ?, ?, 'atrasos', ?, 'Aviso da escola')", [$aluno, $resp, $mensagem, $status, $canal, $status === 'Enviado' ? gmdate('Y-m-d H:i:00') : null]);
+$avisoFam($filhoPro, $respFamPro, 'Luiza chegou atrasada hoje.', 'Enviado', 'email');
+$avisoFam($filhoPro, $respFamPro, 'Luiza chegou atrasada hoje.', 'Enviado', 'whatsapp');
+$avisoFam($filhoPro, $respFamPro, 'Mensagem que não saiu.', 'Pendente', 'email');
+$avisoFam($alunoDeOutro, $respOutroFam, 'Aviso de outra família.', 'Enviado', 'email');
+$avisoFam($filhoBasico, $respFamBasico, 'Aviso da escola do Básico.', 'Enviado', 'email');
+$liberarPedidos();
+
+// Cobrança desligada, sem FAMILIA_ATIVA: o app fica desligado.
+$emailsMaria = count(emailsPara('maria@familia.test'));
+$r = $semCobrancaFamilia('familia/solicitarCodigo.php', ['cpf' => $cpfFam]);
+verificar('cobrança desligada, sem FAMILIA_ATIVA: a mesma resposta genérica e nenhum código sai', $r['status'] === 200
+    && ($r['json']['mensagem'] ?? '') === 'Se o CPF estiver cadastrado, enviamos um código para o e-mail informado à escola.'
+    && $esperarSemEmail('maria@familia.test', $emailsMaria) && (int) valor("SELECT count(*) FROM tb_codigo_familia") === 0, $r['texto']);
+verificar('cobrança desligada: entrar com qualquer código é recusado (401)',
+    $semCobrancaFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => '123456'])['status'] === 401);
+$liberarPedidos();
+
+// Pedido do código: a mesma resposta para todo CPF válido.
+$respostas = [];
+foreach ([$cpfInexistente, $cpfSoBasico, $cpfSemEmail, $cpfFamFormatado] as $i => $cpfPedido) {
+    $respostas[] = $naFamilia('familia/solicitarCodigo.php', ['cpf' => $cpfPedido], null, "203.0.113.2$i");
+}
+verificar('pedido do código: CPF inexistente, só no Básico, sem e-mail e cadastrado recebem exatamente a mesma resposta',
+    count(array_unique(array_map(fn($r) => $r['status'] . $r['texto'], $respostas))) === 1 && $respostas[0]['status'] === 200
+    && ($respostas[0]['json']['mensagem'] ?? '') === 'Se o CPF estiver cadastrado, enviamos um código para o e-mail informado à escola.'
+    && array_key_exists('dados', $respostas[0]['json'] ?? []) && $respostas[0]['json']['dados'] === null, array_column($respostas, 'texto'));
+$codigo1 = $codigoFamilia('maria@familia.test', $emailsMaria);
+$emailCodigo = array_values(emailsPara('maria@familia.test'))[$emailsMaria] ?? [];
+verificar('o código vai só ao e-mail do cadastro da escola Pro, em português', preg_match('/^\d{6}$/', $codigo1) === 1
+    && ($emailCodigo['assunto'] ?? '') === 'Seu código de acesso ao BioFrequência Família'
+    && str_contains((string) ($emailCodigo['texto'] ?? ''), 'Olá, Maria!') && str_contains((string) ($emailCodigo['texto'] ?? ''), 'vale por 10 minutos')
+    && emailsPara('maria.basico@familia.test') === [] && emailsPara('sobasico@familia.test') === [], $emailCodigo);
+verificar('o banco guarda só os HMACs: nem o código nem o CPF em texto', (int) valor("SELECT count(*) FROM tb_codigo_familia") === 1
+    && (int) valor("SELECT count(*) FROM tb_codigo_familia WHERE codigo_hash LIKE ? OR chave_cpf LIKE ?", ["%$codigo1%", "%$cpfFam%"]) === 0
+    && (int) valor("SELECT count(*) FROM tb_pedido_codigo_familia WHERE chave_cpf LIKE ? OR chave_rede LIKE '%203.0.113%'", ["%$cpfFam%"]) === 0
+    && (int) valor("SELECT count(*) FROM tb_pedido_codigo_familia") === 4);
+verificar('CPF inválido: 422 no campo cpf', ($naFamilia('familia/solicitarCodigo.php', ['cpf' => '123.456.789-00'])['json']['dados']['campo'] ?? '') === 'cpf');
+
+$r = $naFamilia('familia/solicitarCodigo.php', ['cpf' => $cpfFam], null, '203.0.113.30');
+$r2 = $naFamilia('familia/solicitarCodigo.php', ['cpf' => $cpfInexistente], null, '203.0.113.31');
+verificar('outro pedido antes de 1 minuto: 429 com a espera, com ou sem cadastro (a espera não revela o CPF)', $r['status'] === 429
+    && $r2['status'] === 429 && ($r['json']['dados']['espera_segundos'] ?? 0) > 0 && ($r['json']['dados']['espera_segundos'] ?? 99) <= 60
+    && ($r['json']['mensagem'] ?? '') === ($r2['json']['mensagem'] ?? '-') && ($r['h']['retry-after'] ?? '') !== '', [$r['texto'], $r2['texto']]);
+
+// Entrar com o código.
+$r = $naFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => $codigo1 === '000000' ? '000001' : '000000']);
+verificar('código errado: 401 genérico e a tentativa contada', $r['status'] === 401
+    && ($r['json']['mensagem'] ?? '') === 'Código inválido ou vencido. Confira o código ou peça um novo.'
+    && (int) valor("SELECT tentativas FROM tb_codigo_familia ORDER BY id_codigo DESC LIMIT 1") === 1, $r['texto']);
+$r = $naFamilia('familia/entrar.php', ['cpf' => $cpfInexistente, 'codigo' => '123456']);
+verificar('CPF sem código: a mesma recusa do código errado', $r['status'] === 401
+    && ($r['json']['mensagem'] ?? '') === 'Código inválido ou vencido. Confira o código ou peça um novo.', $r['texto']);
+verificar('código fora do formato: 422 no campo codigo', ($naFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => '12ab'])['json']['dados']['campo'] ?? '') === 'codigo');
+$r = $naFamilia('familia/entrar.php', ['cpf' => $cpfFamFormatado, 'codigo' => $codigo1, 'lembrar' => true]);
+$tFam = (string) ($r['json']['dados']['token'] ?? '');
+$sessaoFam = sql("SELECT cpf_responsavel, lembrar, EXTRACT(EPOCH FROM (expira_em - NOW()))::int AS segundos FROM tb_sessao_familia")[0] ?? [];
+verificar('código certo: token, nome e só a escola Pro; sessão de 30 dias com "lembrar"', $r['status'] === 200 && $tFam !== ''
+    && ($r['json']['dados']['nome'] ?? '') === 'Maria Família'
+    && ($r['json']['dados']['escolas'] ?? null) === [['id_escola' => $escolaFamPro, 'nome_escola' => 'Escola Família Pro', 'municipio' => 'Campinas']]
+    && ($sessaoFam['cpf_responsavel'] ?? '') === $cpfFam && ($sessaoFam['segundos'] ?? 0) > 29 * 86400
+    && (int) valor("SELECT count(*) FROM tb_codigo_familia WHERE usado_em IS NOT NULL") === 1, [$r['texto'], $sessaoFam]);
+verificar('o código só vale uma vez', $naFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => $codigo1])['status'] === 401);
+
+// Tentativas: 5 erradas esgotam o código (e o limite de login espera).
+$liberarPedidos();
+$emailsMaria = count(emailsPara('maria@familia.test'));
+$naFamilia('familia/solicitarCodigo.php', ['cpf' => $cpfFam]);
+$codigo2 = $codigoFamilia('maria@familia.test', $emailsMaria);
+$errado = $codigo2 === '999999' ? '999998' : '999999';
+$statusErrados = [];
+foreach (range(1, 5) as $n) {
+    $statusErrados[] = $naFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => $errado])['status'];
+}
+$r = $naFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => $codigo2]);
+verificar('5 códigos errados: 401 cada um; depois, até o certo espera pelo limite de login (429)', $statusErrados === [401, 401, 401, 401, 401]
+    && $r['status'] === 429 && ($r['json']['dados']['espera_segundos'] ?? 0) > 0, [$statusErrados, $r['texto']]);
+verificar('os erros de código da família contam numa rede própria: não bloqueiam o login da equipe na mesma rede',
+    (int) valor("SELECT count(*) FROM tb_tentativa_login WHERE chave_rede = ?", [hash_hmac('sha256', $redeFamilia, $jwtSecret)]) === 0
+    && (int) valor("SELECT count(*) FROM tb_tentativa_login WHERE chave_rede = ?", [hash_hmac('sha256', 'familia|' . $redeFamilia, $jwtSecret)]) === 5);
+sql("DELETE FROM tb_tentativa_login");
+verificar('código com 5 tentativas erradas: nem o certo entra', $naFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => $codigo2])['status'] === 401);
+
+// Validade: 10 minutos.
+$liberarPedidos();
+$emailsMaria = count(emailsPara('maria@familia.test'));
+$naFamilia('familia/solicitarCodigo.php', ['cpf' => $cpfFam]);
+$codigo3 = $codigoFamilia('maria@familia.test', $emailsMaria);
+$validade = (int) valor("SELECT EXTRACT(EPOCH FROM (expira_em - criado_em))::int FROM tb_codigo_familia ORDER BY id_codigo DESC LIMIT 1");
+sql("UPDATE tb_codigo_familia SET expira_em = NOW() - INTERVAL '1 second' WHERE usado_em IS NULL");
+verificar('o código vale 10 minutos; vencido, não entra', $validade === 600
+    && $naFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => $codigo3])['status'] === 401, $validade);
+
+// Pedir outro vence o anterior.
+$liberarPedidos();
+$emailsMaria = count(emailsPara('maria@familia.test'));
+$naFamilia('familia/solicitarCodigo.php', ['cpf' => $cpfFam]);
+$codigoA = $codigoFamilia('maria@familia.test', $emailsMaria);
+$liberarPedidos();
+$naFamilia('familia/solicitarCodigo.php', ['cpf' => $cpfFam]);
+$codigoB = $codigoFamilia('maria@familia.test', $emailsMaria + 1);
+$rA = $codigoA !== $codigoB ? $naFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => $codigoA])['status'] : 401;
+$r = $naFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => $codigoB]);
+$tFam2 = (string) ($r['json']['dados']['token'] ?? '');
+verificar('o código novo vence o anterior; sem "lembrar", sessão de 1 dia', $rA === 401 && $r['status'] === 200 && $tFam2 !== ''
+    && (int) valor("SELECT EXTRACT(EPOCH FROM (expira_em - NOW()))::int FROM tb_sessao_familia WHERE lembrar = false ORDER BY criado_em DESC LIMIT 1") <= 86400, $r['texto']);
+
+// Os dados: só os próprios filhos, nas escolas liberadas.
+$r = $naFamilia('familia/perfil.php', [], $tFam);
+verificar('perfil: o nome e só a escola Pro (o cadastro da escola do Básico fica de fora)', $r['status'] === 200
+    && ($r['json']['dados']['nome'] ?? '') === 'Maria Família' && array_column($r['json']['dados']['escolas'] ?? [], 'id_escola') === [$escolaFamPro], $r['texto']);
+$r = $naFamilia('familia/filhos.php', [], $tFam);
+$filhosFam = $r['json']['dados']['filhos'] ?? [];
+verificar('filhos: só os alunos ativos vinculados a ela na escola Pro (nem o do Básico, nem o transferido, nem o de outra família)', $r['status'] === 200
+    && array_column($filhosFam, 'id_aluno') === [$filhoPro, $filhoPro2]
+    && ($filhosFam[0] ?? []) === ['id_aluno' => $filhoPro, 'nome_aluno' => 'LUIZA FAMÍLIA', 'turma' => '5A', 'periodo' => 'Matutino',
+        'escola' => 'Escola Família Pro', 'id_escola' => $escolaFamPro, 'parentesco' => 'mãe'], $r['texto']);
+$r = $naFamilia('familia/registros.php', ['id_aluno' => $filhoPro], $tFam);
+$registrosFam = $r['json']['dados']['registros'] ?? [];
+$porTipo = array_column($registrosFam, null, 'tipo');
+verificar('registros: entrada, entrada atrasada e saída antecipada dos últimos 30 dias, sem os cancelados', $r['status'] === 200
+    && ($r['json']['dados']['resumo'] ?? []) === ['presenca' => 1, 'entrada_atrasada' => 1, 'saida_antecipada' => 1]
+    && count($registrosFam) === 3 && ($r['json']['dados']['total_registros'] ?? 0) === 3
+    && ($porTipo['entrada_atrasada']['id'] ?? 0) === $atrasoVisivel && ($porTipo['entrada_atrasada']['data'] ?? '') === $dFam1
+    && ($porTipo['entrada_atrasada']['hora'] ?? '') === '07:40' && ($porTipo['entrada_atrasada']['motivo'] ?? '') === 'Ônibus atrasou'
+    && ($porTipo['saida_antecipada']['retirado_por'] ?? '') === 'Maria (mãe)' && ($porTipo['saida_antecipada']['justificado'] ?? null) === true
+    && ($porTipo['presenca']['metodo'] ?? '') === 'facial' && str_ends_with((string) ($porTipo['presenca']['momento'] ?? ''), 'Z'), $r['texto']);
+verificar('registros: nada interno da escola (observação, quem registrou)', !str_contains($r['texto'], 'Nota interna')
+    && !str_contains($r['texto'], 'gestao@familiapro.test') && !str_contains($r['texto'], 'Gest'));
+$r = $naFamilia('familia/registros.php', ['id_aluno' => $filhoPro, 'tipo' => 'entrada_atrasada', 'periodo' => ['inicio' => $diaLocal(-90)]], $tFam);
+verificar('registros: período e tipo escolhidos (inclui a entrada atrasada de 60 dias atrás)', $r['status'] === 200
+    && array_column($r['json']['dados']['registros'] ?? [], 'id') === [$atrasoVisivel, $atrasoAntigo]
+    && ($r['json']['dados']['periodo'] ?? []) === ['inicio' => $diaLocal(-90), 'fim' => $hoje], $r['texto']);
+$r = $naFamilia('familia/registros.php', ['id_aluno' => $filhoPro, 'por_pagina' => 1, 'pagina' => 2], $tFam);
+verificar('registros: paginados', ($r['json']['dados']['total_paginas'] ?? 0) === 3 && count($r['json']['dados']['registros'] ?? []) === 1
+    && ($r['json']['dados']['registros'][0]['tipo'] ?? '') === ($registrosFam[1]['tipo'] ?? '-'), $r['texto']);
+$naoEncontrados = array_map(fn($idAluno) => $naFamilia('familia/registros.php', ['id_aluno' => $idAluno], $tFam)['status'],
+    [$filhoBasico, $alunoDeOutro, $exAlunoFam, 999999]);
+verificar('registros: filho na escola do Básico, filho de outra família, transferido e inexistente: 404 igual', $naoEncontrados === [404, 404, 404, 404], $naoEncontrados);
+verificar('registros: período maior que 366 dias e tipo inválido: 422', $naFamilia('familia/registros.php',
+    ['id_aluno' => $filhoPro, 'periodo' => ['inicio' => '2020-01-01', 'fim' => $hoje]], $tFam)['status'] === 422
+    && $naFamilia('familia/registros.php', ['id_aluno' => $filhoPro, 'tipo' => 'falta'], $tFam)['status'] === 422);
+$r = $naFamilia('familia/avisos.php', [], $tFam);
+$avisosFam = $r['json']['dados']['avisos'] ?? [];
+verificar('avisos: só os enviados a ela sobre os filhos na escola Pro, uma vez por mensagem com os canais', $r['status'] === 200
+    && count($avisosFam) === 1 && ($avisosFam[0]['mensagem'] ?? '') === 'Luiza chegou atrasada hoje.'
+    && ($avisosFam[0]['canais'] ?? []) === ['email', 'whatsapp'] && ($avisosFam[0]['id_aluno'] ?? 0) === $filhoPro
+    && ($avisosFam[0]['assunto'] ?? '') === 'Aviso da escola' && ($r['json']['dados']['total_registros'] ?? 0) === 1, $r['texto']);
+verificar('avisos de um filho de outra família: lista vazia', ($naFamilia('familia/avisos.php', ['id_aluno' => $alunoDeOutro], $tFam)['json']['dados']['avisos'] ?? null) === []);
+
+// O vínculo e a escola são conferidos a cada requisição.
+sql("DELETE FROM tb_aluno_responsavel WHERE id_aluno = ? AND id_responsavel = ?", [$filhoPro2, $respFamPro]);
+verificar('vínculo removido pela escola: o filho some na hora, com o mesmo token', $naFamilia('familia/registros.php', ['id_aluno' => $filhoPro2], $tFam)['status'] === 404
+    && array_column($naFamilia('familia/filhos.php', [], $tFam)['json']['dados']['filhos'] ?? [], 'id_aluno') === [$filhoPro]);
+sql("INSERT INTO tb_aluno_responsavel (id_aluno, id_responsavel, parentesco) VALUES (?, ?, 'mãe')", [$filhoPro2, $respFamPro]);
+sql("UPDATE tb_assinatura SET situacao = 'cancelada', pago_ate = ? WHERE id_escola = ?", [$diaLocal(-1), $escolaFamPro]);
+$r = $naFamilia('familia/filhos.php', [], $tFam);
+verificar('escola deixa de ser Pro: 403 familia_indisponivel na próxima requisição', $r['status'] === 403
+    && ($r['json']['dados']['codigo'] ?? '') === 'familia_indisponivel', $r['texto']);
+sql("UPDATE tb_assinatura SET situacao = 'cortesia', pago_ate = NULL WHERE id_escola = ?", [$escolaFamPro]);
+$r = $semCobrancaFamilia('familia/perfil.php', [], $tFam);
+verificar('cobrança desligada sem FAMILIA_ATIVA: o token válido também recebe 403 familia_indisponivel', $r['status'] === 403
+    && ($r['json']['dados']['codigo'] ?? '') === 'familia_indisponivel', $r['texto']);
+
+// Tokens: o da equipe não vale aqui, e o da família não vale na equipe.
+$tokenEquipeFam = $tokenNovo($idCoordFamPro);
+verificar('token da equipe da escola nos endpoints da família: 401', $naFamilia('familia/perfil.php', [], $tokenEquipeFam)['status'] === 401
+    && $naFamilia('familia/registros.php', ['id_aluno' => $filhoPro], $tokenEquipeFam)['status'] === 401
+    && $naFamilia('conta/perfil.php', [], $tokenEquipeFam)['status'] === 200);
+verificar('token da família nos endpoints da equipe: 401 (com e sem a cobrança)', $naFamilia('conta/perfil.php', [], $tFam)['status'] === 401
+    && post('user/historicoAluno.php', ['id_aluno' => $filhoPro], $tFam)['status'] === 401);
+$sidFam = (string) valor("SELECT id_sessao FROM tb_sessao_familia WHERE lembrar = true LIMIT 1");
+$forjado = jwtHs256(['iss' => 'biofrequencia-api', 'escopo' => 'familia', 'iat' => time(), 'exp' => time() + 3600, 'sub' => $sidFam, 'sid' => $sidFam], $jwtSecret);
+verificar('token da família assinado com a chave da equipe: 401 (chaves separadas)', $naFamilia('familia/perfil.php', [], $forjado)['status'] === 401
+    && post('conta/perfil.php', [], $forjado)['status'] === 401);
+verificar('sem token: 401', $naFamilia('familia/filhos.php')['status'] === 401);
+
+// Sessão revogada.
+$r = $naFamilia('familia/sair.php', [], $tFam2);
+verificar('sair: encerra a sessão e o token deixa de valer na hora', $r['status'] === 200
+    && $naFamilia('familia/perfil.php', [], $tFam2)['status'] === 401
+    && (int) valor("SELECT count(*) FROM tb_sessao_familia WHERE encerrada_em IS NOT NULL") === 1, $r['texto']);
+sql("UPDATE tb_sessao_familia SET encerrada_em = NOW() WHERE id_sessao = ?", [$sidFam]);
+$r = $naFamilia('familia/perfil.php', [], $tFam);
+verificar('sessão encerrada no banco: 401 "Sessão encerrada"', $r['status'] === 401
+    && ($r['json']['mensagem'] ?? '') === 'Sessão encerrada. Entre de novo.', $r['texto']);
+
+// Mesmo CPF em duas escolas Pro com e-mails diferentes (ex.: a escola B cadastrou
+// o e-mail errado): cada e-mail recebe o próprio código e abre só os cadastros dele.
+$escolaFamPro2 = (int) valor("INSERT INTO tb_escola (nome_escola, municipio) VALUES ('Escola Família Pro 2', 'Santos') RETURNING id_escola");
+sql("INSERT INTO tb_assinatura (id_escola, plano, situacao) VALUES (?, 'pro', 'cortesia')", [$escolaFamPro2]);
+$salaFamPro2 = (int) valor("INSERT INTO tb_sala (nome_sala, periodo_sala, id_escola) VALUES ('2C', 'Matutino', ?) RETURNING id_sala", [$escolaFamPro2]);
+$filhoEscola2 = $alunoFam('TOMÁS OUTRA ESCOLA', $salaFamPro2);
+$respFamPro2 = $respFam('Maria Família', $cpfFam, 'outro.contato@familia.test', $escolaFamPro2, [$filhoEscola2]);
+$liberarPedidos();
+sql("DELETE FROM tb_codigo_familia");
+$emailsMaria = count(emailsPara('maria@familia.test'));
+$naFamilia('familia/solicitarCodigo.php', ['cpf' => $cpfFam]);
+$codigoMaria = $codigoFamilia('maria@familia.test', $emailsMaria);
+$codigoOutroContato = $codigoFamilia('outro.contato@familia.test', 0);
+verificar('mesmo CPF em duas escolas Pro com e-mails diferentes: um código diferente para cada e-mail',
+    preg_match('/^\d{6}$/', $codigoMaria) === 1 && preg_match('/^\d{6}$/', $codigoOutroContato) === 1 && $codigoMaria !== $codigoOutroContato
+    && (int) valor("SELECT count(DISTINCT chave_email) FROM tb_codigo_familia WHERE usado_em IS NULL AND expira_em > NOW()") === 2,
+    [$codigoMaria, $codigoOutroContato]);
+$r = $naFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => $codigoOutroContato]);
+$tOutroContato = (string) ($r['json']['dados']['token'] ?? '');
+$filhosOutroContato = $naFamilia('familia/filhos.php', [], $tOutroContato)['json']['dados']['filhos'] ?? null;
+verificar('o código do e-mail da escola B abre só a escola B: nada dos filhos da escola A', $r['status'] === 200
+    && array_column($r['json']['dados']['escolas'] ?? [], 'id_escola') === [$escolaFamPro2]
+    && is_array($filhosOutroContato) && array_column($filhosOutroContato, 'id_aluno') === [$filhoEscola2]
+    && $naFamilia('familia/registros.php', ['id_aluno' => $filhoPro], $tOutroContato)['status'] === 404
+    && ($naFamilia('familia/avisos.php', [], $tOutroContato)['json']['dados']['avisos'] ?? null) === [], [$r['texto'], $filhosOutroContato]);
+$r = $naFamilia('familia/entrar.php', ['cpf' => $cpfFam, 'codigo' => $codigoMaria]);
+$tMaria = (string) ($r['json']['dados']['token'] ?? '');
+verificar('o código do e-mail da escola A abre só a escola A', $r['status'] === 200
+    && array_column($r['json']['dados']['escolas'] ?? [], 'id_escola') === [$escolaFamPro]
+    && array_column($naFamilia('familia/filhos.php', [], $tMaria)['json']['dados']['filhos'] ?? [], 'id_aluno') === [$filhoPro, $filhoPro2]
+    && $naFamilia('familia/registros.php', ['id_aluno' => $filhoEscola2], $tMaria)['status'] === 404, $r['texto']);
+
+// A escola B corrige o e-mail: a sessão aberta pelo e-mail antigo cai na hora.
+$encerradasAntes = (int) valor("SELECT count(*) FROM tb_sessao_familia WHERE encerrada_em IS NOT NULL");
+sql("UPDATE tb_responsavel SET email_responsavel = 'maria@familia.test' WHERE id_responsavel = ?", [$respFamPro2]);
+$r = $naFamilia('familia/filhos.php', [], $tOutroContato);
+verificar('e-mail corrigido pela escola: a sessão daquele e-mail recebe 401 e fica encerrada', $r['status'] === 401
+    && ($r['json']['mensagem'] ?? '') === 'Sessão encerrada. Entre de novo.'
+    && $naFamilia('familia/perfil.php', [], $tOutroContato)['status'] === 401
+    && (int) valor("SELECT count(*) FROM tb_sessao_familia WHERE encerrada_em IS NOT NULL") === $encerradasAntes + 1, $r['texto']);
+verificar('com o e-mail certo nas duas escolas, a sessão dele passa a ver os filhos das duas',
+    array_column($naFamilia('familia/filhos.php', [], $tMaria)['json']['dados']['filhos'] ?? [], 'id_aluno') === [$filhoPro, $filhoPro2, $filhoEscola2]);
+sql("UPDATE tb_responsavel SET cpf_responsavel = ? WHERE id_responsavel IN (?, ?)", [gerarCpf(905), $respFamPro, $respFamPro2]);
+verificar('CPF trocado pela escola: a sessão cai (401)', $naFamilia('familia/perfil.php', [], $tMaria)['status'] === 401);
+sql("UPDATE tb_responsavel SET cpf_responsavel = ? WHERE id_responsavel IN (?, ?)", [$cpfFam, $respFamPro, $respFamPro2]);
+
+// Limite por rede: 20 pedidos por hora.
+$liberarPedidos();
+$statusRede = [];
+foreach (range(1, 21) as $n) {
+    $statusRede[] = $naFamilia('familia/solicitarCodigo.php', ['cpf' => gerarCpf(1000 + $n)], null, '198.51.100.77')['status'];
+}
+verificar('20 pedidos por hora da mesma rede; o 21º espera (429)', array_slice($statusRede, 0, 20) === array_fill(0, 20, 200)
+    && $statusRede[20] === 429 && $naFamilia('familia/solicitarCodigo.php', ['cpf' => gerarCpf(1100)], null, '198.51.100.78')['status'] === 200, $statusRede);
+$liberarPedidos();
+$paralelosRede = paralelo(array_map(fn($n) => ['familia/solicitarCodigo.php', ['cpf' => gerarCpf(1200 + $n)], null], range(1, 30)));
+$statusParalelos = array_count_values(array_column($paralelosRede, 'status'));
+verificar('30 pedidos ao mesmo tempo da mesma rede, cada um com outro CPF: só 20 passam (a rede também trava)',
+    ($statusParalelos[200] ?? 0) === 20 && ($statusParalelos[429] ?? 0) === 10
+    && (int) valor("SELECT count(*) FROM tb_pedido_codigo_familia") === 20, $statusParalelos);
 // ------------------------------------------------------------ assistente com IA (migração 022)
 secao('Assistente com IA: privacidade, plano Pro e limite do dia');
 // As duas APIs têm IA_ATIVA=1, o Workers AI falso, IA_LIMITE_DIARIO=6 e IA_LIMITE_DIARIO_TOTAL=8.

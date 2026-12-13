@@ -34,6 +34,7 @@ const OBJETOS_POR_MIGRACAO = [
     '019' => ['tb_assinatura', 'tb_evento_pagamento'],
     '020' => ['tb_assinatura.ciclo'],
     '022' => ['tb_uso_assistente_ia'],
+    '023' => ['tb_codigo_familia.chave_email', 'tb_pedido_codigo_familia', 'tb_sessao_familia.chave_email'],
 ];
 
 /** Lista das migrações (números) com algum objeto ausente no banco. */

@@ -17,6 +17,27 @@ function enviarSucesso($mensagem, $dados = null, int $httpCode = 200): void {
 }
 
 /**
+ * Entrega a resposta de sucesso agora e deixa o PHP continuar (sem exit):
+ * o que vem depois - ex.: o envio de um e-mail - não muda o tempo da
+ * resposta, que assim não revela se houve envio.
+ */
+function enviarSucessoEContinuar(string $mensagem, $dados = null): void {
+    ignore_user_abort(true);
+    $corpo = json_encode(["sucesso" => true, "mensagem" => $mensagem, "dados" => $dados]);
+    http_response_code(200);
+    header('Content-Length: ' . strlen($corpo));
+    header('Connection: close');
+    echo $corpo;
+    while (ob_get_level() > 0) {
+        ob_end_flush();
+    }
+    flush();
+    if (function_exists('fastcgi_finish_request')) {
+        fastcgi_finish_request();
+    }
+}
+
+/**
  * $dados é opcional e só para o que ajuda o cliente a resolver o erro
  * (ex.: o id do registro que já existe num 409) - nunca detalhe interno.
  */
