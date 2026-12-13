@@ -43,6 +43,7 @@ require_once __DIR__ . '/../helpers/plano.php';
 require_once __DIR__ . '/../helpers/asaas.php';
 require_once __DIR__ . '/../helpers/assinatura.php';
 require_once __DIR__ . '/../helpers/acesso.php';
+require_once __DIR__ . '/../helpers/familia.php';
 require_once __DIR__ . '/../helpers/assistenteIa.php';
 require_once __DIR__ . '/../helpers/registroOffline.php';
 
@@ -1762,7 +1763,11 @@ foreach ($arquivosApi as $arquivoApi) {
 sort($semLogin);
 afirmar('bloqueio: os únicos endpoints sem autenticar() são os públicos, o do agendador e os do celular do aluno (que tem o próprio bloqueio)', $semLogin === [
     'conta/confirmarEmail.php', 'conta/esqueciSenha.php', 'conta/redefinirSenha.php', 'conta/reenviarConfirmacao.php',
-    'digital/checkinBiometrico.php', 'erro.php', 'escola/buscar.php', 'health.php', 'notificacao/resumoPeriodico.php',
+    'digital/checkinBiometrico.php', 'erro.php', 'escola/buscar.php',
+    // App da família: autenticação própria (Authentication/familia.php), fora do bloqueio da equipe.
+    'familia/avisos.php', 'familia/entrar.php', 'familia/filhos.php', 'familia/perfil.php', 'familia/registros.php',
+    'familia/sair.php', 'familia/solicitarCodigo.php',
+    'health.php', 'notificacao/resumoPeriodico.php',
     'ocorrencia/enviarOcorrencia.php', 'pagamento/webhook.php', 'publico/contato.php', 'user/addCoord.php', 'user/marcarFalta.php',
     'user/selectCoord.php', 'user/verificarEmail.php',
 ]);
@@ -1770,6 +1775,111 @@ afirmar('bloqueio: todo endpoint da lista aberta existe (sem erro de digitação
     array_filter(ENDPOINTS_LIBERADOS_SEM_ASSINATURA, fn($e) => !is_file($raizApi . '/' . $e)) === []);
 afirmar('bloqueio: o 403 traz o código fixo e se a conta pode resolver', dadosDeAssinaturaNecessaria($acesso(null), true) === [
     'codigo' => 'assinatura_necessaria', 'acesso' => 'bloqueado', 'motivo_acesso' => 'sem_assinatura', 'pode_gerenciar' => true]);
+
+// App BioFrequência Família (helpers/familia.php).
+$arquivosFamilia = glob($raizApi . '/familia/*.php');
+$semAutenticacaoFamilia = [];
+$comAutenticacaoDaEquipe = [];
+foreach ($arquivosFamilia as $arquivoFamilia) {
+    $codigoFamilia = (string) file_get_contents($arquivoFamilia);
+    if (!preg_match('/^\s*\$\w+\s*=\s*autenticarFamilia\(\)\s*;/m', $codigoFamilia)) {
+        $semAutenticacaoFamilia[] = basename($arquivoFamilia);
+    }
+    if (preg_match('/\bautenticar\(\)/', $codigoFamilia)) {
+        $comAutenticacaoDaEquipe[] = basename($arquivoFamilia);
+    }
+}
+sort($semAutenticacaoFamilia);
+afirmar('família: todo endpoint de dados passa por autenticarFamilia(); só o pedido do código e o login ficam abertos',
+    count($arquivosFamilia) === 7 && $semAutenticacaoFamilia === ['entrar.php', 'solicitarCodigo.php']);
+afirmar('família: nenhum endpoint usa o autenticar() da equipe (nem o bloqueio da escola sem plano)', $comAutenticacaoDaEquipe === []
+    && array_filter(ENDPOINTS_LIBERADOS_SEM_ASSINATURA, fn($e) => str_starts_with($e, 'familia/')) === []);
+afirmar('família: o token da equipe recusa token com escopo (o da família)',
+    str_contains((string) file_get_contents($raizApi . '/Authentication/Authentication.php'), 'isset($decoded->escopo)'));
+afirmar('família, cobrança ligada: só o Pro com o acesso liberado', familiaLiberada(true, false, 'liberado', 'pro')
+    && !familiaLiberada(true, false, 'liberado', 'basico') && !familiaLiberada(true, false, 'bloqueado', 'pro')
+    && !familiaLiberada(true, true, 'liberado', 'basico') && !familiaLiberada(true, false, null, null));
+afirmar('família, cobrança desligada: só com FAMILIA_ATIVA', !familiaLiberada(false, false, 'liberado', 'pro')
+    && familiaLiberada(false, true, null, null));
+putenv('FAMILIA_ATIVA');
+$familiaPadrao = familiaAtivaSemCobranca();
+putenv('FAMILIA_ATIVA=1');
+$familiaLigada = familiaAtivaSemCobranca();
+putenv('FAMILIA_ATIVA=0');
+$familiaDesligada = familiaAtivaSemCobranca();
+putenv('FAMILIA_ATIVA');
+afirmar('família: FAMILIA_ATIVA desligada por padrão; "1" liga, "0" desliga', $familiaPadrao === false && $familiaLigada === true && $familiaDesligada === false);
+afirmar('família: CPF com ou sem pontuação vira só dígitos; inválido, vazio ou número não', cpfDaFamilia('529.982.247-25') === '52998224725'
+    && cpfDaFamilia('52998224725') === '52998224725' && cpfDaFamilia('529.982.247-24') === null && cpfDaFamilia('111.111.111-11') === null
+    && cpfDaFamilia('') === null && cpfDaFamilia(null) === null && cpfDaFamilia(52998224725) === null);
+afirmar('família: código de 6 números', codigoFamiliaValido('012345') && !codigoFamiliaValido('12345') && !codigoFamiliaValido('1234567')
+    && !codigoFamiliaValido('12a456') && !codigoFamiliaValido(123456) && preg_match('/^\d{6}$/', gerarCodigoFamilia()) === 1);
+afirmar('família: resposta do pedido de código fixa (não revela se o CPF existe)',
+    MENSAGEM_CODIGO_FAMILIA === 'Se o CPF estiver cadastrado, enviamos um código para o e-mail informado à escola.');
+$chaveCpfTeste = chaveDoCpfDaFamilia('52998224725', 'segredo');
+$chaveEmailTeste = chaveDoEmailDaFamilia('Maria@Familia.test ', 'segredo');
+$chaveOutroEmail = chaveDoEmailDaFamilia('outro@familia.test', 'segredo');
+afirmar('família: o banco guarda só HMACs (CPF, e-mail e código), que mudam com a chave, o CPF e o e-mail', strlen($chaveCpfTeste) === 64
+    && !str_contains($chaveCpfTeste, '52998224725') && $chaveCpfTeste !== chaveDoCpfDaFamilia('52998224725', 'outro')
+    && $chaveEmailTeste === chaveDoEmailDaFamilia('maria@familia.test', 'segredo') && $chaveEmailTeste !== $chaveOutroEmail
+    && $chaveEmailTeste !== chaveDoEmailDaFamilia('maria@familia.test', 'outro')
+    && hashDoCodigoFamilia('123456', $chaveCpfTeste, $chaveEmailTeste, 'segredo') !== hashDoCodigoFamilia('123456', chaveDoCpfDaFamilia('11144477735', 'segredo'), $chaveEmailTeste, 'segredo')
+    && hashDoCodigoFamilia('123456', $chaveCpfTeste, $chaveEmailTeste, 'segredo') !== hashDoCodigoFamilia('123456', $chaveCpfTeste, $chaveOutroEmail, 'segredo')
+    && hashDoCodigoFamilia('123456', $chaveCpfTeste, $chaveEmailTeste, 'segredo') !== hash('sha256', '123456'));
+afirmar('família: espera entre pedidos - nada antes, 1 minuto depois de um pedido', esperaParaNovoCodigo([], []) === null
+    && esperaParaNovoCodigo([20], []) === 40 && esperaParaNovoCodigo([60], []) === null && esperaParaNovoCodigo([4000], []) === null);
+afirmar('família: 5 pedidos por CPF em 1 hora; espera até o 5º sair da janela', esperaParaNovoCodigo([100, 200, 300, 400], []) === null
+    && esperaParaNovoCodigo([100, 200, 300, 400, 500], []) === 3100 && esperaParaNovoCodigo([100, 200, 300, 400, 3700], []) === null);
+afirmar('família: 20 pedidos por rede em 1 hora', esperaParaNovoCodigo([], range(100, 1900, 100)) === null
+    && esperaParaNovoCodigo([], range(100, 2000, 100)) === 1600);
+afirmar('família: mensagens de espera em português', mensagemDeEsperaDoCodigo(40) === 'Acabamos de receber um pedido de código. Espere 1 minuto antes de pedir outro.'
+    && mensagemDeEsperaDoCodigo(3100) === 'Muitos pedidos de código. Por segurança, espere 52 minutos e tente de novo.');
+$codigoGravado = fn(array $campos = []) => $campos + ['id_codigo' => 1, 'chave_email' => $chaveEmailTeste,
+    'codigo_hash' => hashDoCodigoFamilia('123456', $chaveCpfTeste, $chaveEmailTeste, 'segredo'), 'tentativas' => 0, 'vencido' => false];
+$outroGravado = fn(array $campos = []) => $campos + ['id_codigo' => 2, 'chave_email' => $chaveOutroEmail,
+    'codigo_hash' => hashDoCodigoFamilia('654321', $chaveCpfTeste, $chaveOutroEmail, 'segredo'), 'tentativas' => 0, 'vencido' => false];
+$conferir = fn(array $linhas, string $codigo) => resultadoDoCodigoFamilia($linhas, $codigo, $chaveCpfTeste, 'segredo');
+afirmar('família: código certo vale; errado conta a tentativa', $conferir([$codigoGravado()], '123456')[0] === 'valido'
+    && $conferir([$codigoGravado()], '654321') === ['errado', null]
+    && $conferir([$codigoGravado(['tentativas' => 4])], '123456')[0] === 'valido');
+afirmar('família: sem código, vencido ou com 5 tentativas é recusado (mesmo o certo)', $conferir([], '123456') === ['recusado', null]
+    && $conferir([$codigoGravado(['vencido' => true])], '123456') === ['recusado', null]
+    && $conferir([$codigoGravado(['vencido' => 't'])], '123456') === ['recusado', null]
+    && $conferir([$codigoGravado(['tentativas' => 5])], '123456') === ['recusado', null]);
+afirmar('família: com um código por e-mail, o login fica preso ao e-mail do código digitado',
+    ($conferir([$codigoGravado(), $outroGravado()], '123456')[1]['chave_email'] ?? '') === $chaveEmailTeste
+    && ($conferir([$codigoGravado(), $outroGravado()], '654321')[1]['chave_email'] ?? '') === $chaveOutroEmail
+    && $conferir([$codigoGravado(), $outroGravado(['vencido' => true])], '654321') === ['errado', null]);
+afirmar('família: o código de um e-mail não vale gravado para outro', $conferir([$codigoGravado(['chave_email' => $chaveOutroEmail])], '123456') === ['errado', null]);
+$codigosPorEmail = codigosPorEmailDaFamilia(['a@familia.test', 'b@familia.test', 'c@familia.test']);
+afirmar('família: um código diferente de 6 números para cada e-mail', array_keys($codigosPorEmail) === ['a@familia.test', 'b@familia.test', 'c@familia.test']
+    && count(array_unique($codigosPorEmail)) === 3 && count(preg_grep('/^\d{6}$/', $codigosPorEmail)) === 3 && codigosPorEmailDaFamilia([]) === []);
+[$assuntoFamilia, $textoFamilia, $htmlFamilia] = mensagemDoCodigoFamilia('MARIA DA SILVA', '042137');
+afirmar('família: e-mail do código em português, com o código, a validade e o aviso de não compartilhar',
+    $assuntoFamilia === 'Seu código de acesso ao BioFrequência Família' && str_starts_with($textoFamilia, 'Olá, MARIA!')
+    && str_contains($textoFamilia, "\n042137\n") && str_contains($textoFamilia, 'vale por 10 minutos')
+    && str_contains($textoFamilia, 'Não passe este código para ninguém') && str_contains($htmlFamilia, '042137')
+    && str_starts_with(mensagemDoCodigoFamilia('', '1')[1], 'Olá!'));
+afirmar('família: período padrão são os últimos 30 dias até hoje', periodoDosRegistrosFamilia(null, '2026-12-12') === ['2026-11-13', '2026-12-12', null]
+    && periodoDosRegistrosFamilia(['inicio' => '2026-12-01'], '2026-12-12') === ['2026-12-01', '2026-12-12', null]
+    && periodoDosRegistrosFamilia(['fim' => '2026-06-30'], '2026-12-12') === ['2026-06-01', '2026-06-30', null]);
+afirmar('família: período inválido, invertido ou maior que 366 dias é recusado', periodoDosRegistrosFamilia('mes', '2026-12-12')[2] !== null
+    && periodoDosRegistrosFamilia(['inicio' => '2026-02-30'], '2026-12-12')[2] !== null
+    && periodoDosRegistrosFamilia(['inicio' => '2026-12-10', 'fim' => '2026-12-01'], '2026-12-12')[2] === 'A data inicial não pode ser depois da final.'
+    && periodoDosRegistrosFamilia(['inicio' => '2025-12-11', 'fim' => '2026-12-12'], '2026-12-12')[2] === 'Escolha um período de até 366 dias.'
+    && periodoDosRegistrosFamilia(['inicio' => '2025-12-12', 'fim' => '2026-12-12'], '2026-12-12')[2] === null);
+afirmar('família: momento do banco (UTC) vira data e hora da escola e ISO 8601', momentoParaFamilia('2026-03-10 13:05:42.123')
+    === ['data' => '2026-03-10', 'hora' => '10:05', 'momento' => '2026-03-10T13:05:42Z']
+    && momentoParaFamilia('2026-03-11 02:30:00')['data'] === '2026-03-10');
+afirmar('família: aviso guardado como link wa.me mostra o texto; o resto fica igual',
+    textoDoAvisoFamilia('https://wa.me/5511999990001?text=Ol%C3%A1%2C%20tudo%20bem%3F') === 'Olá, tudo bem?'
+    && textoDoAvisoFamilia('Aviso da escola') === 'Aviso da escola');
+afirmar('família: paginação padrão 20, no máximo 100', paginacaoDaFamilia([]) === [1, 20, 0]
+    && paginacaoDaFamilia(['pagina' => 3, 'por_pagina' => 500]) === [3, 100, 200] && paginacaoDaFamilia(['pagina' => -2, 'por_pagina' => 0]) === [1, 1, 0]);
+afirmar('família: as escolas dos cadastros aparecem uma vez cada', escolasParaFamilia([
+    ['id_escola' => 2, 'nome_escola' => 'B', 'municipio' => null], ['id_escola' => 1, 'nome_escola' => 'A', 'municipio' => 'X'],
+    ['id_escola' => 2, 'nome_escola' => 'B', 'municipio' => null]]) === [
+    ['id_escola' => 2, 'nome_escola' => 'B', 'municipio' => null], ['id_escola' => 1, 'nome_escola' => 'A', 'municipio' => 'X']]);
 
 // O portão do envio automático (entregarMensagem): nada vai ao provedor.
 $respTeste = ['telefone_responsavel' => '(11) 99999-0001', 'email_responsavel' => 'resp@exemplo.test'];

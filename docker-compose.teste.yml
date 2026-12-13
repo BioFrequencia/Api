@@ -115,6 +115,8 @@ services:
       COBRANCA_ATIVA: "1"
       # Período de teste das escolas sem plano (os testes mudam a data das contas).
       DIAS_DE_TESTE: "14"
+      # Com a cobrança ligada, FAMILIA_ATIVA não vale: o app da família é só do Pro.
+      FAMILIA_ATIVA: "1"
     healthcheck:
       test: ["CMD", "php", "-r", "exit(str_contains((string) @file_get_contents('http://127.0.0.1:8080/health.php'), '\"sucesso\":true') ? 0 : 1);"]
       interval: 2s

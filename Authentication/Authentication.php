@@ -62,6 +62,12 @@ function autenticar(){
         echo json_encode(["sucesso" => false, "mensagem" => "Token inválido ou expirado", "dados" => null]);
         exit;
     }
+    // Token com escopo (ex.: o do app da família, Authentication/familia.php) nunca vale aqui.
+    if (isset($decoded->escopo)) {
+        http_response_code(401);
+        echo json_encode(["sucesso" => false, "mensagem" => "Token inválido ou expirado", "dados" => null]);
+        exit;
+    }
 
     // Token de sessão (logins depois da migração 007): a sessão pode ter
     // sido encerrada em "Dispositivos conectados" ou pela troca de senha.
