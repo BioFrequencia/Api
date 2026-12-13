@@ -123,6 +123,7 @@ try {
         "id_coordenacao"    => $coordenacao['id_coordenacao'],
         "nome_coordenacao"  => $coordenacao['nome_coordenacao'],
         "email_coordenacao" => $coordenacao['email_coordenacao'],
+        "id_escola"         => (int) $coordenacao['id_escola'],
         "nome_escola"       => $coordenacao['nome_escola'],
         "municipio"         => $coordenacao['municipio'],
         "papel"             => $coordenacao['papel'],

@@ -202,7 +202,15 @@ function mensagemAvisoLimite(string $escola, string $aluno, string $tipo, int $o
     );
 }
 
-function mensagemAvisoRegistro(string $escola, string $aluno, string $tipo, string $dataLocal, string $horaLocal, ?string $motivo, ?string $retiradoPor): string {
+/**
+ * $enviadoComAtraso: o registro ficou guardado sem conexão no desktop e só
+ * chegou bem depois (helpers/registroOffline.php) - a família entende por
+ * que o aviso chega horas depois do horário que ele mostra.
+ */
+function mensagemAvisoRegistro(
+    string $escola, string $aluno, string $tipo, string $dataLocal, string $horaLocal, ?string $motivo, ?string $retiradoPor,
+    bool $enviadoComAtraso = false
+): string {
     $texto = sprintf(
         '%s: registramos a %s de %s em %s às %s.',
         $escola, $tipo === 'atraso' ? 'entrada atrasada' : 'saída antecipada', $aluno, dataBr($dataLocal), $horaLocal
@@ -212,6 +220,9 @@ function mensagemAvisoRegistro(string $escola, string $aluno, string $tipo, stri
     }
     if ($retiradoPor !== null && trim($retiradoPor) !== '') {
         $texto .= ' Retirado(a) por: ' . trim($retiradoPor) . '.';
+    }
+    if ($enviadoComAtraso) {
+        $texto .= ' Aviso enviado com atraso: o registro ficou guardado no computador da escola até a conexão voltar.';
     }
     return $texto;
 }
@@ -418,7 +429,7 @@ function avisarSeAtingiuLimite(PDO $conexao, int $idEscola, int $idAluno, array 
  */
 function avisosDepoisDoRegistro(
     PDO $conexao, int $idEscola, int $idAluno, string $nomeAluno, string $tipo,
-    string $momentoUtc, ?string $motivo = null, ?string $retiradoPor = null
+    string $momentoUtc, ?string $motivo = null, ?string $retiradoPor = null, bool $enviadoComAtraso = false
 ): array {
     try {
         $config = configuracaoDaEscola($conexao, $idEscola);
@@ -430,7 +441,7 @@ function avisosDepoisDoRegistro(
                 $escola = escolaParaAviso($conexao, $idEscola, $idAluno);
                 $mensagem = comAssinaturaDaEscola(mensagemAvisoRegistro(
                     $escola['nome'], $nomeAluno, $tipo,
-                    $local->format('Y-m-d'), $local->format('H:i'), $motivo, $retiradoPor
+                    $local->format('Y-m-d'), $local->format('H:i'), $motivo, $retiradoPor, $enviadoComAtraso
                 ), $escola);
                 $assunto = ($tipo === 'atraso' ? 'Entrada atrasada' : 'Saída antecipada') . " - $nomeAluno";
                 $registro = enviarAosResponsaveis($conexao, $idAluno, $responsaveis, $assunto, $mensagem, "registro_$tipo", $escola);
