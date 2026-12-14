@@ -2221,6 +2221,23 @@ afirmar('aviso na hora: sem o texto do atraso', !str_contains(mensagemAvisoRegis
 afirmar('migração 024 registrada para o health.php', (OBJETOS_POR_MIGRACAO['024'] ?? null) === ['tb_registro_offline', 'tb_registro_offline.pos_processado_em']);
 afirmar('migração 025 registrada para o health.php', (OBJETOS_POR_MIGRACAO['025'] ?? null) === ['tb_log_acesso_dado']);
 
+// ---------- conversa com o assistente (migração 027) ----------
+afirmar('migração 027 registrada para o health.php', (OBJETOS_POR_MIGRACAO['027'] ?? null) === ['tb_conversa_assistente_ia']);
+$chaveConversa = chaveDaConversaIa(chaveBiometria(str_repeat('ab', 32)));
+afirmar('conversa IA: sem BIOMETRIA_CHAVE não há chave (nada é guardado)', chaveDaConversaIa(null) === null);
+afirmar('conversa IA: chave própria de 32 bytes, diferente da chave da biometria',
+    is_string($chaveConversa) && strlen($chaveConversa) === 32 && $chaveConversa !== chaveBiometria(str_repeat('ab', 32)));
+$cifradaConversa = cifrarDado('Como está a Ana Souza?', $chaveConversa, contextoDaConversaIa(1, 7));
+afirmar('conversa IA: abre só para a mesma escola e a mesma conta',
+    decifrarDado($cifradaConversa, $chaveConversa, contextoDaConversaIa(1, 7)) === 'Como está a Ana Souza?'
+    && decifrarDado($cifradaConversa, $chaveConversa, contextoDaConversaIa(1, 8)) === null
+    && decifrarDado($cifradaConversa, $chaveConversa, contextoDaConversaIa(2, 7)) === null
+    && !str_contains($cifradaConversa, 'Ana'));
+afirmar('conversa IA: 30 dias', IA_CONVERSA_DIAS === 30);
+afirmar('conversa IA: ver e apagar a própria conversa vale com a escola bloqueada',
+    endpointLiberadoSemAssinatura('ia/conversa.php') && endpointLiberadoSemAssinatura('ia/limparConversa.php')
+    && !endpointLiberadoSemAssinatura('ia/perguntar.php'));
+
 // ---------- resultado ----------
 $passou = $totalTestes - count($falhas);
 echo "Resultado: $passou/$totalTestes testes passaram.\n";

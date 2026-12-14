@@ -347,7 +347,7 @@ $pdo->exec("
              tb_saida_antecipada, tb_aviso_limite, tb_calendario_escola, tb_configuracao_escola, tb_catalogo_escolas,
              tb_verificacao_email, tb_auditoria_registro, tb_canal_envio, tb_matricula, tb_backup_nome_aluno,
              tb_contato_comercial, tb_assinatura, tb_evento_pagamento, tb_codigo_familia, tb_pedido_codigo_familia,
-             tb_sessao_familia, tb_uso_assistente_ia, tb_registro_offline, tb_log_acesso_dado
+             tb_sessao_familia, tb_uso_assistente_ia, tb_registro_offline, tb_log_acesso_dado, tb_conversa_assistente_ia
              RESTART IDENTITY CASCADE
 ");
 $pdo->exec("DELETE FROM tb_escola WHERE id_escola <> 1");
@@ -4172,6 +4172,44 @@ verificar('IA fora do ar: 503 ia_indisponivel (provedor) e a pergunta volta para
 $r = post('ia/perguntar.php', ['pergunta' => 'Teste #limite-do-provedor#'], $tPlano1);
 verificar('cota gratuita da Cloudflare esgotada: 503 ia_indisponivel (limite_do_provedor), sem gastar o limite', $r['status'] === 503
     && ($r['json']['dados']['motivo'] ?? '') === 'limite_do_provedor' && str_contains((string) ($r['json']['mensagem'] ?? ''), 'amanhã') && $usoIa(1) === $usoAntes, $r['texto']);
+
+// Conversa guardada (migração 027): por conta e escola, cifrada, 30 dias.
+$escolaIa = (int) valor("SELECT id_escola FROM tb_coordenacao WHERE id_coordenacao = ?", [$idCoord1]);
+$conversaDoBanco = fn(int $idConta) => sql("SELECT * FROM tb_conversa_assistente_ia WHERE id_coordenacao = ? ORDER BY id_conversa", [$idConta]);
+$r = post('ia/situacao.php', [], $tPlano1);
+verificar('situação: a conversa é guardada por 30 dias', ($r['json']['dados']['conversa_guardada'] ?? null) === true
+    && ($r['json']['dados']['dias_da_conversa'] ?? 0) === 30, $r['texto']);
+$r = post('ia/conversa.php', [], $tPlano1);
+$itensIa = $r['json']['dados']['itens'] ?? [];
+verificar('conversa: as 2 perguntas respondidas, da mais antiga para a mais nova (as que falharam ficam de fora)', $r['status'] === 200
+    && ($r['json']['dados']['guardada'] ?? null) === true && count($itensIa) === 2 && count($conversaDoBanco($idCoord1)) === 2
+    && str_contains((string) ($itensIa[0]['pergunta'] ?? ''), $nomeIa) && str_contains((string) ($itensIa[0]['resposta'] ?? ''), 'precisa de atenção')
+    && ($itensIa[1]['pergunta'] ?? '') === 'Como está esta turma?' && ($itensIa[1]['turma'] ?? '') === $nomeSalaIa
+    && ($itensIa[1]['periodo'] ?? null) === ['inicio' => $d5, 'fim' => $hoje], $r['texto']);
+$linhasIa = $conversaDoBanco($idCoord1);
+verificar('banco: pergunta e resposta cifradas (gcm1:), nenhum nome de aluno em claro, vencem em 30 dias',
+    str_starts_with((string) $linhasIa[0]['pergunta_cifrada'], 'gcm1:') && str_starts_with((string) $linhasIa[0]['resposta_cifrada'], 'gcm1:')
+    && array_filter($nomesEscola1, fn($nome) => str_contains(json_encode($linhasIa, JSON_UNESCAPED_UNICODE), $nome)) === []
+    && (int) $linhasIa[0]['id_escola'] === $escolaIa
+    && (int) valor("SELECT EXTRACT(DAY FROM expira_em - criado_em) FROM tb_conversa_assistente_ia WHERE id_conversa = ?", [$linhasIa[0]['id_conversa']]) === 30);
+verificar('a conversa guardada não volta para a IA (cada pedido leva só system + a pergunta)',
+    count((array) ((array_slice($pedidosIa(), -1)[0] ?? [])['corpo']['messages'] ?? [])) === 2);
+$idGestaoIa = (int) valor("INSERT INTO tb_coordenacao (nome_coordenacao, email_coordenacao, senha_coordenacao, id_escola, papel, situacao, email_verificado_em)
+    VALUES ('Gestão IA', 'gestao-ia@escola.test', ?, ?, 'gestor', 'ativo', NOW()) RETURNING id_coordenacao", [password_hash('Senha@123', PASSWORD_BCRYPT), $escolaIa]);
+$tGestaoIa = $tokenNovo($idGestaoIa);
+$r = post('ia/conversa.php', [], $tGestaoIa);
+$r2 = post('ia/limparConversa.php', [], $tGestaoIa);
+verificar('outra conta da mesma escola (mesmo a gestão) não vê nem apaga a conversa de ninguém',
+    $r['status'] === 200 && ($r['json']['dados']['itens'] ?? null) === [] && ($r2['json']['dados']['apagadas'] ?? -1) === 0
+    && count($conversaDoBanco($idCoord1)) === 2, [$r['texto'], $r2['texto']]);
+sql("UPDATE tb_conversa_assistente_ia SET expira_em = NOW() - INTERVAL '1 second' WHERE id_conversa = ?", [$linhasIa[0]['id_conversa']]);
+$r = post('ia/conversa.php', [], $tPlano1);
+verificar('passados 30 dias, a pergunta sai da conversa e é apagada do banco', count($r['json']['dados']['itens'] ?? []) === 1
+    && count($conversaDoBanco($idCoord1)) === 1, $r['texto']);
+$r = post('ia/limparConversa.php', [], $tPlano1);
+verificar('limpar a conversa: DELETE de verdade, a tela volta vazia e o limite do dia não muda', $r['status'] === 200
+    && ($r['json']['dados']['apagadas'] ?? 0) === 1 && $conversaDoBanco($idCoord1) === []
+    && (post('ia/conversa.php', [], $tPlano1)['json']['dados']['itens'] ?? null) === [] && $usoIa(1) === $usoAntes, $r['texto']);
 
 // Plano: com a cobrança ligada, só o Pro.
 $escola4 = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Escola Básica') RETURNING id_escola");

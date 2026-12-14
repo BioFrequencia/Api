@@ -14,7 +14,7 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *
  *   { pergunta, periodo?: {inicio, fim}, id_turma? }
  *     -> { resposta, periodo: {inicio, fim}, periodo_anterior: {inicio, fim},
- *          id_turma, turma, perguntas_restantes_hoje, aviso }
+ *          id_turma, turma, perguntas_restantes_hoje, aviso, id_conversa }
  *
  * Erros (em dados.codigo): 422 com "campo" (pergunta, periodo, id_turma);
  * 404 turma de outra escola; 403 "recurso_do_plano_pro" (recurso
@@ -22,8 +22,10 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * motivo "ia_desligada", "provedor" ou "limite_do_provedor" (a cota do
  * provedor ou IA_LIMITE_DIARIO_TOTAL, somando todas as escolas).
  *
- * A pergunta e a resposta não são gravadas; o modelo recebe só números da
- * escola, com os alunos como "Aluno N" (helpers/assistenteIa.php).
+ * O modelo recebe só números da escola, com os alunos como "Aluno N"
+ * (helpers/assistenteIa.php). A pergunta e a resposta ficam na conversa de
+ * quem perguntou, cifradas, por 30 dias (ia/conversa.php); id_conversa é
+ * null quando não foram guardadas (sem BIOMETRIA_CHAVE ou falha no banco).
  */
 $idCoordenacao = autenticar();
 $conta = contaDaCoordenacao($conexao, $idCoordenacao);
@@ -119,12 +121,25 @@ foreach ($pseudonimos as $id => $pseudonimo) {
     $nomePorPseudonimo[$pseudonimo] = $dadosDaEscola['nomes'][$id];
 }
 
+$resposta = respostaComNomes($texto, $nomePorPseudonimo);
+$idConversa = null;
+$chaveDaConversa = chaveDaConversaIa(chaveBiometria());
+if ($chaveDaConversa !== null) {
+    try {
+        $idConversa = guardarNaConversaIa($conexao, $chaveDaConversa, $idEscola, $idCoordenacao, $pergunta, $resposta, $periodo,
+            $turma === null ? null : (int) $turma['id_sala']);
+    } catch (PDOException $erro) {
+        error_log('[BioFrequenciaApi] Assistente IA: conversa não guardada: ' . $erro->getMessage());
+    }
+}
+
 enviarSucesso("Resposta do assistente.", [
-    'resposta' => respostaComNomes($texto, $nomePorPseudonimo),
+    'resposta' => $resposta,
     'periodo' => $periodo,
     'periodo_anterior' => $dadosDaEscola['anterior'],
     'id_turma' => $turma === null ? null : (int) $turma['id_sala'],
     'turma' => $turma['nome_sala'] ?? null,
     'perguntas_restantes_hoje' => max(0, $limite - $usadas),
     'aviso' => 'Resposta gerada por IA a partir dos registros da escola. Confira os números antes de decidir.',
+    'id_conversa' => $idConversa,
 ]);

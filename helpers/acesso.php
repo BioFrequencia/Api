@@ -42,6 +42,9 @@ const ENDPOINTS_LIBERADOS_SEM_ASSINATURA = [
     // Pedir ajuda.
     'suporte/abrirChamado.php',
     'suporte/listarChamados.php',
+    // Ver e apagar a própria conversa com o assistente (dado pessoal).
+    'ia/conversa.php',
+    'ia/limparConversa.php',
 ];
 
 /** Pastas inteiras liberadas: a área da equipe do sistema (cada endpoint exige ADMIN_EMAILS). */

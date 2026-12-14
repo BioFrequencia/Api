@@ -3,6 +3,7 @@ require_once __DIR__ . '/plano.php';
 require_once __DIR__ . '/indicadores.php';
 require_once __DIR__ . '/alertas.php';
 require_once __DIR__ . '/notificacao.php';
+require_once __DIR__ . '/criptografia.php';
 
 /**
  * Assistente BioFrequência: perguntas da coordenação sobre os dados da
@@ -24,8 +25,12 @@ require_once __DIR__ . '/notificacao.php';
  * Privacidade (LGPD, dados de menores): o modelo recebe só números da
  * escola de quem pergunta, montados aqui. Nome de aluno vira "Aluno N"
  * antes de sair e volta ao nome só na resposta, já no nosso servidor; CPF,
- * telefone, e-mail e dados de responsáveis nunca entram no contexto. Nem
- * a pergunta nem a resposta são gravadas.
+ * telefone, e-mail e dados de responsáveis nunca entram no contexto.
+ *
+ * Conversa: cada pergunta respondida fica guardada por IA_CONVERSA_DIAS
+ * dias (tb_conversa_assistente_ia, migração 027), só para quem perguntou e
+ * só naquela escola, cifrada com uma chave derivada de BIOMETRIA_CHAVE.
+ * Sem a chave, nada é guardado. Nada da conversa volta para a IA.
  */
 
 const IA_URL_PADRAO = 'https://api.cloudflare.com/client/v4';
@@ -596,4 +601,83 @@ function perguntarAoModelo(array $mensagens): array {
         return [null, $status === 429 ? 'limite_do_provedor' : 'provedor'];
     }
     return [$texto, null];
+}
+
+const IA_CONVERSA_DIAS = 30;
+const IA_CONVERSA_MAXIMO_ITENS = 200;
+
+/** Chave própria da conversa (HKDF da BIOMETRIA_CHAVE); null sem a chave base: aí nada é guardado. */
+function chaveDaConversaIa(?string $chaveBase): ?string {
+    return $chaveBase === null ? null : hash_hkdf('sha256', $chaveBase, 32, 'biofrequencia/assistente-ia');
+}
+
+/** O dado cifrado só abre para a mesma escola e a mesma conta. */
+function contextoDaConversaIa(int $idEscola, int $idCoordenacao): string {
+    return "ia:escola:$idEscola:conta:$idCoordenacao";
+}
+
+/** Apaga de verdade as conversas que passaram dos 30 dias, de todas as escolas. */
+function apagarConversasVencidasIa(PDO $conexao): int {
+    return $conexao->exec("DELETE FROM tb_conversa_assistente_ia WHERE expira_em <= NOW()") ?: 0;
+}
+
+function guardarNaConversaIa(PDO $conexao, string $chave, int $idEscola, int $idCoordenacao,
+                             string $pergunta, string $resposta, array $periodo, ?int $idTurma): int {
+    $contexto = contextoDaConversaIa($idEscola, $idCoordenacao);
+    $stmt = $conexao->prepare("
+        INSERT INTO tb_conversa_assistente_ia
+            (id_escola, id_coordenacao, pergunta_cifrada, resposta_cifrada, periodo_inicio, periodo_fim, id_turma, expira_em)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NOW() + make_interval(days => ?))
+        RETURNING id_conversa
+    ");
+    $stmt->execute([$idEscola, $idCoordenacao, cifrarDado($pergunta, $chave, $contexto), cifrarDado($resposta, $chave, $contexto),
+        $periodo['inicio'], $periodo['fim'], $idTurma, IA_CONVERSA_DIAS]);
+    return (int) $stmt->fetchColumn();
+}
+
+/**
+ * A conversa de quem está logado, naquela escola, da mais antiga para a
+ * mais nova. Linhas que não abrem (chave trocada) ficam de fora.
+ *
+ * @return list<array{id: int, pergunta: string, resposta: string, periodo: array{inicio: string, fim: string},
+ *                    id_turma: ?int, turma: ?string, criado_em: string, expira_em: string}>
+ */
+function conversaDaContaIa(PDO $conexao, string $chave, int $idEscola, int $idCoordenacao): array {
+    apagarConversasVencidasIa($conexao);
+    $stmt = $conexao->prepare("
+        SELECT c.id_conversa, c.pergunta_cifrada, c.resposta_cifrada, c.periodo_inicio, c.periodo_fim, c.id_turma,
+               s.nome_sala, c.criado_em, c.expira_em
+        FROM tb_conversa_assistente_ia c
+        LEFT JOIN tb_sala s ON s.id_sala = c.id_turma AND s.id_escola = c.id_escola
+        WHERE c.id_escola = ? AND c.id_coordenacao = ? AND c.expira_em > NOW()
+        ORDER BY c.criado_em DESC, c.id_conversa DESC
+        LIMIT " . IA_CONVERSA_MAXIMO_ITENS);
+    $stmt->execute([$idEscola, $idCoordenacao]);
+    $contexto = contextoDaConversaIa($idEscola, $idCoordenacao);
+    $itens = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $linha) {
+        $pergunta = decifrarDado($linha['pergunta_cifrada'], $chave, $contexto);
+        $resposta = decifrarDado($linha['resposta_cifrada'], $chave, $contexto);
+        if ($pergunta === null || $resposta === null) {
+            continue;
+        }
+        $itens[] = [
+            'id' => (int) $linha['id_conversa'],
+            'pergunta' => $pergunta,
+            'resposta' => $resposta,
+            'periodo' => ['inicio' => $linha['periodo_inicio'], 'fim' => $linha['periodo_fim']],
+            'id_turma' => $linha['id_turma'] === null ? null : (int) $linha['id_turma'],
+            'turma' => $linha['nome_sala'],
+            'criado_em' => $linha['criado_em'],
+            'expira_em' => $linha['expira_em'],
+        ];
+    }
+    return array_reverse($itens);
+}
+
+/** "Limpar a conversa": apaga de verdade tudo de quem está logado, naquela escola. */
+function limparConversaDaContaIa(PDO $conexao, int $idEscola, int $idCoordenacao): int {
+    $stmt = $conexao->prepare("DELETE FROM tb_conversa_assistente_ia WHERE id_escola = ? AND id_coordenacao = ?");
+    $stmt->execute([$idEscola, $idCoordenacao]);
+    return $stmt->rowCount();
 }

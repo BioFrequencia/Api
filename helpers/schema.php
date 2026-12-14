@@ -38,6 +38,7 @@ const OBJETOS_POR_MIGRACAO = [
     '024' => ['tb_registro_offline', 'tb_registro_offline.pos_processado_em'],
     '025' => ['tb_log_acesso_dado'],
     '026' => ['tb_descadastro_whatsapp', 'tb_notificacao.envio_manual_por', 'tb_notificacao.enviando_desde'],
+    '027' => ['tb_conversa_assistente_ia'],
 ];
 
 /** Lista das migrações (números) com algum objeto ausente no banco. */

@@ -13,7 +13,8 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *
  *   {} -> { disponivel, motivo: null | "ia_desligada" | "recurso_do_plano_pro" | "limite_diario",
  *           mensagem (null quando disponível), perguntas_restantes_hoje, limite_diario,
- *           pode_gerenciar, sugestoes: [perguntas de exemplo] }
+ *           pode_gerenciar, sugestoes: [perguntas de exemplo],
+ *           conversa_guardada (false sem BIOMETRIA_CHAVE), dias_da_conversa }
  */
 $idCoordenacao = autenticar();
 $conta = contaDaCoordenacao($conexao, $idCoordenacao);
@@ -29,4 +30,6 @@ enviarSucesso("Situação do assistente.", $situacao + [
     'limite_diario' => limiteDiarioDaIa(),
     'pode_gerenciar' => $gestao,
     'sugestoes' => IA_SUGESTOES,
+    'conversa_guardada' => chaveBiometria() !== null,
+    'dias_da_conversa' => IA_CONVERSA_DIAS,
 ]);

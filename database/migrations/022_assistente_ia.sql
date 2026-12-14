@@ -3,7 +3,8 @@
 -- Uma linha por escola e por dia (no fuso da escola): quantas perguntas
 -- foram feitas, para o limite diário (IA_LIMITE_DIARIO). Guarda SÓ
 -- contagens e horários - nunca a pergunta nem a resposta, nem nada dos
--- alunos (docs/IA.md).
+-- alunos (docs/IA.md). A conversa, cifrada e por 30 dias, fica em outra
+-- tabela (migração 027).
 --
 -- Aplicada pela API ao subir (database/migrar.php), numa transação. Só
 -- acrescenta: nada existente muda. Para desfazer:

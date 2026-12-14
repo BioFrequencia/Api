@@ -41,10 +41,24 @@ dados.
 - **Só números da própria escola**: o contexto é montado pelas consultas
   de sempre, presas ao `id_escola` da conta (testado em
   `tests/integracao_test.php`).
-- **Nada é guardado**: nem a pergunta nem a resposta vão para o banco ou
-  para o log. A tabela `tb_uso_assistente_ia` (migração 022) guarda só
-  quantas perguntas a escola fez em cada dia, a soma do tamanho delas e a
-  hora da última, para o limite diário.
+- **A conversa fica 30 dias, só para quem perguntou**: cada pergunta
+  respondida vai para `tb_conversa_assistente_ia` (migração 027), presa à
+  conta e à escola (toda consulta filtra `id_escola` e `id_coordenacao`;
+  ninguém da gestão vê a conversa de outra conta). Pergunta e resposta
+  ficam cifradas (AES-256-GCM, chave derivada por HKDF da
+  `BIOMETRIA_CHAVE` com o rótulo `biofrequencia/assistente-ia`, contexto
+  `ia:escola:X:conta:Y`), porque a resposta traz nomes de alunos. Sem a
+  `BIOMETRIA_CHAVE`, nada é guardado. A tela carrega a conversa ao abrir
+  (`ia/conversa.php`); "Limpar a conversa" (`ia/limparConversa.php`) faz
+  um `DELETE` de verdade. Linhas com mais de 30 dias são apagadas ao abrir
+  a conversa e na passada diária do agendador
+  (`notificacao/resumoPeriodico.php`). Nada da conversa volta para a IA
+  nem vai para o log. Cópias de segurança do banco (Supabase) podem
+  manter o dado apagado até o fim da janela de backup; a política de
+  privacidade precisa dizer isso.
+- **O uso** fica em `tb_uso_assistente_ia` (migração 022): só quantas
+  perguntas a escola fez em cada dia, a soma do tamanho delas e a hora da
+  última, para o limite diário.
 - **Provedor que não treina com os dados**: o Workers AI da Cloudflare
   não usa o que recebe para treinar modelos e não retém pedidos e
   respostas depois de responder (página "Data usage" do Workers AI). O
@@ -60,12 +74,19 @@ para não escrever dados pessoais na pergunta.
 
 `ia/situacao.php` (`{}`):
 `{ disponivel, motivo, mensagem, perguntas_restantes_hoje, limite_diario,
-pode_gerenciar, sugestoes[] }`, com `motivo` `null`, `ia_desligada`,
-`recurso_do_plano_pro` ou `limite_diario`.
+pode_gerenciar, sugestoes[], conversa_guardada, dias_da_conversa }`, com
+`motivo` `null`, `ia_desligada`, `recurso_do_plano_pro` ou `limite_diario`.
 
 `ia/perguntar.php` (`{ pergunta, periodo?: {inicio, fim}, id_turma? }`):
 `{ resposta, periodo, periodo_anterior, id_turma, turma,
-perguntas_restantes_hoje, aviso }`.
+perguntas_restantes_hoje, aviso, id_conversa }` (`id_conversa` `null`
+quando a conversa não foi guardada).
+
+`ia/conversa.php` (`{}`): `{ itens: [{ id, pergunta, resposta, periodo,
+id_turma, turma, criado_em, expira_em }], guardada, dias }`, da mais
+antiga para a mais nova (até 200). `ia/limparConversa.php` (`{}`):
+`{ apagadas }`. Os dois valem em qualquer plano, também com a escola
+bloqueada: quem perguntou sempre pode ver e apagar o que guardou.
 
 | HTTP | `dados.codigo` | Quando |
 | --- | --- | --- |
