@@ -1,6 +1,5 @@
 <?php
 require_once __DIR__ . '/contatoResponsavel.php';
-require_once __DIR__ . '/canaisEnvio.php';
 require_once __DIR__ . '/indicadores.php';
 require_once __DIR__ . '/plano.php';
 
@@ -23,24 +22,22 @@ require_once __DIR__ . '/plano.php';
  * A coordenação também manda mensagens pela tela "Enviar mensagem"
  * (helpers/mensagemManual.php); a entrega é a mesma (entregarMensagem).
  *
- * O que sai de fato depende do provedor (helpers/contatoResponsavel.php):
- * sem ele, a mensagem fica em Notificações com o link do WhatsApp pronto.
- * Um aviso nunca derruba o registro: tudo aqui é chamado depois do
- * COMMIT, e um erro só vai para o log.
+ * Tudo sai pelo número de WhatsApp e pelo e-mail do BioFrequência
+ * (helpers/contatoResponsavel.php); sem o canal configurado, a mensagem
+ * fica pendente em Notificações. Um aviso nunca derruba o registro: tudo
+ * aqui é chamado depois do COMMIT, e um erro só vai para o log.
  *
  * Cada escola tem o próprio contato (tb_escola.email_contato e
- * telefone_contato, migração 012): ele vai no fim da mensagem e, no
- * e-mail, como "responder para". E pode ter os próprios canais de envio
- * (migração 015, helpers/canaisEnvio.php): com eles, a mensagem sai do
- * e-mail e do número da escola. A escola é sempre a da turma do aluno -
- * nunca a de quem está logado nem a de outra escola.
+ * telefone_contato, migração 012): ele vai no fim da mensagem e o e-mail
+ * vai como "responder para". A escola é sempre a da turma do aluno - nunca
+ * a de quem está logado nem a de outra escola.
  *
  * Plano da escola (helpers/plano.php): com a cobrança ligada, só o Pro tem
  * envio automático. A decisão fica num lugar só, entregarMensagem: no
- * Básico, o WhatsApp vira o link wa.me e o e-mail fica pendente com o link
- * mailto: - mesmo que a escola tenha canal próprio. Todo caminho passa por
- * lá (aviso de cada registro, aviso de limite, resumo, mensagem da
- * coordenação e "Tentar de novo").
+ * Básico, o aviso fica pendente em Notificações até alguém da escola
+ * clicar "Enviar" (notificacao/reenviar.php) - aí sai pelos mesmos canais,
+ * com o registro de quem enviou. A mensagem que a própria equipe escreve e
+ * envia (helpers/mensagemManual.php) já é esse clique.
  */
 
 const NOMES_TIPO_AVISO = [
@@ -90,11 +87,10 @@ function canaisDoResponsavel(array $responsavel): array {
 }
 
 /**
- * A escola do aluno (pela turma), o contato dela e os canais de envio
- * próprios (com a credencial embrulhada em Credencial). null quando o
- * aluno não existe.
+ * A escola do aluno (pela turma), o contato dela e se o plano libera o
+ * envio automático. null quando o aluno não existe.
  *
- * @return ?array{id_escola: int, nome: string, email: ?string, telefone: ?string, canais: array}
+ * @return ?array{id_escola: int, nome: string, email: ?string, telefone: ?string, envio_automatico: bool, motivo_envio_manual: ?array}
  */
 function escolaDoAlunoParaAviso(PDO $conexao, int $idAluno): ?array {
     $stmt = $conexao->prepare("
@@ -125,40 +121,24 @@ function escolaParaAviso(PDO $conexao, int $idEscola, int $idAluno): array {
 }
 
 /**
- * Como a escola envia: os canais próprios dela e se o plano libera o envio
- * automático (com o motivo, quando não libera).
+ * Se o plano da escola libera o envio automático (com o motivo, quando não
+ * libera).
  *
- * @return array{canais: array, envio_automatico: bool, motivo_envio_manual: ?array}
+ * @return array{envio_automatico: bool, motivo_envio_manual: ?array}
  */
 function envioDaEscola(PDO $conexao, int $idEscola): array {
     $motivo = motivoDoEnvioManual($conexao, $idEscola);
-    return [
-        'canais' => canaisParaEntrega($conexao, $idEscola),
-        'envio_automatico' => $motivo === null,
-        'motivo_envio_manual' => $motivo,
-    ];
+    return ['envio_automatico' => $motivo === null, 'motivo_envio_manual' => $motivo];
 }
 
-/**
- * Há envio automático para cada canal desta escola? O canal próprio dela
- * ou, sem ele, o do sistema. Sem nenhum - ou com o plano sem envio
- * automático (envio_automatico false) -, WhatsApp vira link e e-mail fica
- * na fila com o link mailto:.
- */
-function provedoresConfigurados(?array $escola = null): array {
-    if (($escola['envio_automatico'] ?? true) === false) {
-        return ['whatsapp' => false, 'email' => false];
-    }
-    return [
-        'whatsapp' => ($escola['canais']['whatsapp'] ?? null) !== null
-            || (trim((string) getenv('WHATSAPP_API_URL')) !== '' && trim((string) getenv('WHATSAPP_TOKEN')) !== ''),
-        'email' => ($escola['canais']['email'] ?? null) !== null || emailConfigurado(),
-    ];
+/** Quais canais do BioFrequência estão configurados no servidor (valem para toda escola, em qualquer plano). */
+function provedoresConfigurados(): array {
+    return ['whatsapp' => whatsappConfigurado(), 'email' => emailConfigurado(true)];
 }
 
-/** O endereço do remetente do sistema (EMAIL_REMETENTE ou SMTP_REMETENTE), sem o nome. */
+/** O endereço do remetente dos avisos (EMAIL_AVISOS_REMETENTE, EMAIL_REMETENTE ou SMTP_REMETENTE), sem o nome. */
 function remetenteDoSistema(): ?string {
-    $configurado = trim((string) (getenv('EMAIL_REMETENTE') ?: getenv('SMTP_REMETENTE')));
+    $configurado = provedorHttpDeEmail(true)['remetente'] ?? trim((string) getenv('SMTP_REMETENTE'));
     $partes = $configurado === '' ? null : partesDoRemetente($configurado);
     return $partes['email'] ?? null;
 }
@@ -229,53 +209,48 @@ function mensagemAvisoRegistro(
 
 /**
  * Manda uma mensagem por um canal ao responsável e devolve o resultado
- * (ENVIO_*), o que fica guardado em tb_notificacao (no WhatsApp sem envio
- * automático, o link wa.me pronto para a coordenação mandar pelo WhatsApp
- * dela), o motivo da falha, quando falhou, e por onde saiu (o e-mail ou o
- * número da escola, o remetente do sistema, ou null se ficou na fila).
- * $chave vai ao provedor de e-mail como chave de idempotência (o mesmo
- * pedido repetido não manda duas vezes).
+ * (ENVIO_*), o texto que fica guardado em tb_notificacao, o motivo da
+ * falha, quando falhou, e por onde saiu (o e-mail dos avisos, "sistema" no
+ * WhatsApp do BioFrequência, ou null se não saiu). $chave vai ao provedor
+ * de e-mail como chave de idempotência (o mesmo pedido repetido não manda
+ * duas vezes).
  *
- * $escola (escolaDoAlunoParaAviso): com canal próprio, a mensagem sai por
- * ele; sem, pelo do sistema. O e-mail de contato da escola vai como
- * "responder para".
+ * $escola (escolaDoAlunoParaAviso): o nome vai no remetente e nos rodapés,
+ * o e-mail de contato como "responder para". $pelaEquipe: alguém da escola
+ * clicou "Enviar" - sai em qualquer plano; sem isso, só com envio
+ * automático (Pro).
  *
  * @return array{0: string, 1: string, 2: ?string, 3: ?string}
  */
-function entregarMensagem(string $canal, array $responsavel, string $assunto, string $mensagem, ?string $chave = null, ?array $escola = null): array {
+function entregarMensagem(
+    string $canal, array $responsavel, string $assunto, string $mensagem, ?string $chave = null, ?array $escola = null, bool $pelaEquipe = false
+): array {
     // O plano decide aqui, antes de qualquer provedor. Sem a escola (não
-    // acontece nos caminhos de hoje), vale a cobrança: ligada, envio manual.
-    if (!envioAutomaticoNaEntrega($escola)) {
+    // acontece nos caminhos de hoje), vale a cobrança: ligada, fica pendente.
+    if (!$pelaEquipe && !envioAutomaticoNaEntrega($escola)) {
         return entregaManual($canal, $responsavel, $mensagem);
     }
-    $proprio = $escola['canais'][$canal] ?? null;
+    $nomeEscola = (string) ($escola['nome'] ?? 'Escola');
     if ($canal === 'whatsapp') {
         $telefone = telefoneParaWhatsapp($responsavel['telefone_responsavel'] ?? null);
         if ($telefone === null) {
             return [ENVIO_FALHOU, $mensagem, 'WhatsApp: o responsável não tem telefone com DDD.', null];
         }
-        if ($proprio !== null) {
-            [$resultado, $motivo] = enviarWhatsappPeloCanal($proprio, $telefone, $mensagem);
-            return [$resultado, $mensagem, $motivo, $proprio['remetente']];
+        if (whatsappDescadastrado($telefone)) {
+            return [ENVIO_FALHOU, $mensagem, 'WhatsApp: o responsável pediu para não receber mensagens por este número (respondeu SAIR). Use o e-mail ou fale com ele.', null];
         }
-        [$resultado, $motivo] = enviarWhatsappResponsavel($telefone, $mensagem);
-        // Sem provedor, o link wa.me pronto; se o provedor falhou, o texto
-        // (para "Tentar de novo" - a tela também monta o link, se quiser).
-        return [
-            $resultado, $resultado === ENVIO_SEM_PROVEDOR ? linkWhatsapp($telefone, $mensagem) : $mensagem, $motivo,
-            $resultado === ENVIO_SEM_PROVEDOR ? null : 'sistema',
-        ];
+        [$resultado, $motivo] = enviarWhatsappResponsavel($telefone, comRodapeDoWhatsapp($mensagem, $nomeEscola));
+        return [$resultado, $mensagem, $motivo, $resultado === ENVIO_SEM_PROVEDOR ? null : 'sistema'];
     }
     $email = trim((string) ($responsavel['email_responsavel'] ?? ''));
     if ($email === '') {
         return [ENVIO_FALHOU, $mensagem, 'e-mail: o responsável não tem e-mail cadastrado.', null];
     }
     $responderPara = $escola['email'] ?? null;
-    if ($proprio !== null) {
-        [$resultado, $motivo] = enviarEmailPeloCanal($proprio, $email, $assunto, $mensagem, null, $chave, $responderPara ?? $proprio['remetente']);
-        return [$resultado, $mensagem, $motivo, $proprio['remetente']];
-    }
-    [$resultado, $motivo] = enviarEmailResponsavel($email, $assunto, $mensagem, $chave, $responderPara);
+    $conteudo = emailDoAviso($nomeEscola, $mensagem, $responderPara !== null);
+    [$resultado, $motivo] = enviarEmailDeAviso(
+        $email, $assunto, $conteudo['texto'], $conteudo['html'], escolaViaBioFrequencia($nomeEscola), $chave, $responderPara
+    );
     return [$resultado, $mensagem, $motivo, $resultado === ENVIO_SEM_PROVEDOR ? null : remetenteDoSistema()];
 }
 
@@ -294,18 +269,16 @@ function envioAutomaticoNaEntrega(?array $escola): bool {
 }
 
 /**
- * Sem envio automático (plano Básico): nada vai ao provedor. O WhatsApp
- * fica gravado como o link wa.me e o e-mail como o texto (a tela monta o
- * link mailto:, linkManualDaNotificacao). Função pura.
+ * Sem envio automático (plano Básico): nada vai ao provedor. O aviso fica
+ * pendente, com o texto, até alguém da escola clicar "Enviar". Função pura.
  *
  * @return array{0: string, 1: string, 2: ?string, 3: ?string}
  */
 function entregaManual(string $canal, array $responsavel, string $mensagem): array {
     if ($canal === 'whatsapp') {
-        $telefone = telefoneParaWhatsapp($responsavel['telefone_responsavel'] ?? null);
-        return $telefone === null
+        return telefoneParaWhatsapp($responsavel['telefone_responsavel'] ?? null) === null
             ? [ENVIO_FALHOU, $mensagem, 'WhatsApp: o responsável não tem telefone com DDD.', null]
-            : [ENVIO_SEM_PROVEDOR, linkWhatsapp($telefone, $mensagem), null, null];
+            : [ENVIO_SEM_PROVEDOR, $mensagem, null, null];
     }
     return trim((string) ($responsavel['email_responsavel'] ?? '')) === ''
         ? [ENVIO_FALHOU, $mensagem, 'e-mail: o responsável não tem e-mail cadastrado.', null]
@@ -410,11 +383,11 @@ function avisarSeAtingiuLimite(PDO $conexao, int $idEscola, int $idAluno, array 
 
         $escola = $escola ?? escolaParaAviso($conexao, $idEscola, $idAluno);
         $mensagem = comAssinaturaDaEscola(mensagemAvisoLimite(
-            $escola['nome'], $indicador['nome_aluno'], $tipo, $indicador[$tipo], $indicador['dias_letivos'],
+            $escola['nome'], nomeParaExibicao($indicador['nome_aluno']), $tipo, $indicador[$tipo], $indicador['dias_letivos'],
             $indicador["taxa_$tipo"], $config['janela_alerta_dias']
         ), $escola);
         $avisos[$tipo] = enviarAosResponsaveis(
-            $conexao, $idAluno, $responsaveis, "Entradas e saídas - {$indicador['nome_aluno']}", $mensagem, "limite_$tipo", $escola
+            $conexao, $idAluno, $responsaveis, assuntoDoAviso($escola['nome'], $indicador['nome_aluno']), $mensagem, "limite_$tipo", $escola
         );
     }
     return $avisos;
@@ -440,11 +413,12 @@ function avisosDepoisDoRegistro(
                 $local = (new DateTimeImmutable($momentoUtc, new DateTimeZone('UTC')))->setTimezone(fusoEscola());
                 $escola = escolaParaAviso($conexao, $idEscola, $idAluno);
                 $mensagem = comAssinaturaDaEscola(mensagemAvisoRegistro(
-                    $escola['nome'], $nomeAluno, $tipo,
+                    $escola['nome'], nomeParaExibicao($nomeAluno), $tipo,
                     $local->format('Y-m-d'), $local->format('H:i'), $motivo, $retiradoPor, $enviadoComAtraso
                 ), $escola);
-                $assunto = ($tipo === 'atraso' ? 'Entrada atrasada' : 'Saída antecipada') . " - $nomeAluno";
-                $registro = enviarAosResponsaveis($conexao, $idAluno, $responsaveis, $assunto, $mensagem, "registro_$tipo", $escola);
+                $registro = enviarAosResponsaveis(
+                    $conexao, $idAluno, $responsaveis, assuntoDoAviso($escola['nome'], $nomeAluno), $mensagem, "registro_$tipo", $escola
+                );
             }
         }
         return ['registro' => $registro, 'limite' => avisarSeAtingiuLimite($conexao, $idEscola, $idAluno, $config)];

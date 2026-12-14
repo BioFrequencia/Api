@@ -34,6 +34,7 @@ require_once __DIR__ . '/../helpers/mensagemManual.php';
 require_once __DIR__ . '/../helpers/cancelamento.php';
 require_once __DIR__ . '/../helpers/contatoEscola.php';
 require_once __DIR__ . '/../helpers/diagnosticoEnvio.php';
+require_once __DIR__ . '/../helpers/whatsappWebhook.php';
 require_once __DIR__ . '/../helpers/testeEnvio.php';
 require_once __DIR__ . '/../helpers/resumoPeriodico.php';
 require_once __DIR__ . '/../helpers/anoLetivo.php';
@@ -984,17 +985,20 @@ $envios = montarEnvios(['nome' => 'Ana Souza', 'turma' => '1º A'], $responsavei
     'Olá, {responsavel}: {aluno}.', 'E.E. Teste', '2026-11-06', ['whatsapp' => false, 'email' => true]);
 afirmar('prévia: a mensagem montada para cada responsável e canal', $envios['erros'] === [] && count($envios['envios']) === 2
     && $envios['envios'][0]['mensagem'] === 'Olá, Maria: Ana Souza.' && $envios['envios'][0]['contato'] === '5511988887777');
-afirmar('prévia: WhatsApp sem provedor vira link; e-mail com provedor sai sozinho, com assunto', $envios['envios'][0]['como'] === 'link'
-    && $envios['envios'][1]['como'] === 'automatico' && $envios['envios'][1]['assunto'] === 'E.E. Teste: mensagem sobre Ana Souza');
+afirmar('prévia: WhatsApp não configurado fica indisponível; e-mail sai pelo BioFrequência, com assunto', $envios['envios'][0]['como'] === 'indisponivel'
+    && $envios['envios'][1]['como'] === 'biofrequencia' && $envios['envios'][1]['assunto'] === 'Aviso da E.E. Teste: Ana Souza');
+afirmar('prévia: o rodapé do WhatsApp (SAIR) e o do e-mail (sem e-mail para respostas)',
+    str_ends_with($envios['envios'][0]['rodape'], 'responda SAIR.') && str_contains($envios['envios'][1]['rodape'], 'não recebe respostas'));
 $semContato = montarEnvios(['nome' => 'Ana Souza', 'turma' => '1º A'], $responsaveisTeste,
     [['id_responsavel' => 6, 'canal' => 'whatsapp'], ['id_responsavel' => 6, 'canal' => 'email'], ['id_responsavel' => 99, 'canal' => 'email']],
     'Oi', 'E.E. Teste', '2026-11-06', ['whatsapp' => true, 'email' => true]);
 afirmar('prévia: sem telefone, sem e-mail e responsável de outro aluno viram erro', $semContato['envios'] === [] && count($semContato['erros']) === 3);
-afirmar('mensagem do envio diz o que saiu, o que ficou no link e se repetiu', mensagemDoEnvio(['enviadas' => 2, 'pendentes' => 1, 'erros' => 0, 'repetidas' => 0])
-    === 'Mensagem: 2 enviadas, 1 para mandar pelo link (sem envio automático).'
+afirmar('mensagem do envio diz o que saiu, o que ficou pendente e se repetiu', mensagemDoEnvio(['enviadas' => 2, 'pendentes' => 1, 'erros' => 0, 'repetidas' => 0])
+    === 'Mensagem: 2 enviadas, 1 pendente (canal ainda não disponível).'
     && str_contains(mensagemDoEnvio(['enviadas' => 1, 'pendentes' => 0, 'erros' => 0, 'repetidas' => 1]), 'nada foi mandado de novo'));
 $textoComSinais = 'Olá, Maria & cia: 50% + 1 = ok? #1';
-afirmar('tentar de novo: a mensagem gravada como link wa.me volta a ser o texto', textoDaMensagemGravada(linkWhatsapp('5511988887777', $textoComSinais)) === $textoComSinais
+afirmar('enviar: a mensagem antiga gravada como link wa.me volta a ser o texto',
+    textoDaMensagemGravada('https://wa.me/5511988887777?text=' . rawurlencode($textoComSinais)) === $textoComSinais
     && textoDaMensagemGravada('https://wa.me/5511988887777?text=Ol%C3%A1+Jo%C3%A3o') === 'Olá João'
     && textoDaMensagemGravada('Texto comum, sem link') === 'Texto comum, sem link'
     && textoDaMensagemGravada('https://wa.me/5511988887777') === 'https://wa.me/5511988887777');
@@ -1070,7 +1074,12 @@ $enviosComContato = montarEnvios(['nome' => 'Ana Souza', 'turma' => '1º A'], $r
 afirmar('mensagem da coordenação: assinatura da escola e "responder para" o e-mail dela',
     str_ends_with($enviosComContato['envios'][0]['mensagem'], 'contato@escolaa.com.br.')
     && $enviosComContato['envios'][0]['responder_para'] === 'contato@escolaa.com.br'
-    && $enviosComContato['envios'][0]['assunto'] === 'Escola A: mensagem sobre Ana Souza');
+    && $enviosComContato['envios'][0]['assunto'] === 'Aviso da Escola A: Ana Souza'
+    && str_contains($enviosComContato['envios'][0]['rodape'], 'responder este e-mail'));
+$enviosCaixaAlta = montarEnvios(['nome' => 'ANA DA SILVA', 'turma' => '1º A'], $responsaveisTeste,
+    [['id_responsavel' => 5, 'canal' => 'email']], 'Sobre {aluno}.', $escolaA, '2026-11-06', ['whatsapp' => true, 'email' => true]);
+afirmar('mensagem da coordenação: o nome do aluno sai da caixa alta no assunto e no texto',
+    $enviosCaixaAlta['envios'][0]['assunto'] === 'Aviso da Escola A: Ana da Silva' && str_starts_with($enviosCaixaAlta['envios'][0]['mensagem'], 'Sobre Ana da Silva.'));
 
 // ---------- falhas do provedor e diagnóstico do envio ----------
 $motivoResend = motivoDaFalhaDoProvedor(403, '{"statusCode":403,"name":"validation_error","message":"You can only send testing emails to your own email address (dono@exemplo.com)."}', 'e-mail');
@@ -1133,8 +1142,8 @@ afirmar('diagnóstico: domínio do remetente', dominioDoRemetente('BioFrequênci
     && dominioDoRemetente('x@Resend.dev') === 'resend.dev' && dominioDoRemetente('sem endereço') === null);
 $avisosEnvio = avisosDaConfiguracaoDeEnvio(['EMAIL_API_URL' => 'https://api.resend.com', 'EMAIL_API_TOKEN' => 't', 'EMAIL_REMETENTE' => 'X <a@resend.dev>']);
 $textosEnvio = implode(' | ', array_column($avisosEnvio, 'texto'));
-afirmar('diagnóstico: aponta remetente de teste do Resend, URL base e WhatsApp sem envio automático',
-    str_contains($textosEnvio, 'resend.dev') && str_contains($textosEnvio, '/emails') && str_contains($textosEnvio, 'WhatsApp sem envio automático'));
+afirmar('diagnóstico: aponta remetente de teste do Resend, URL base e WhatsApp não configurado',
+    str_contains($textosEnvio, 'resend.dev') && str_contains($textosEnvio, '/emails') && str_contains($textosEnvio, 'WhatsApp do BioFrequência não configurado'));
 afirmar('diagnóstico: sem provedor de e-mail diz o que falta', str_contains(implode(' ', array_column(avisosDaConfiguracaoDeEnvio([]), 'texto')), 'EMAIL_API_TOKEN'));
 afirmar('diagnóstico: WhatsApp configurado sem modelo aprovado', str_contains(implode(' ', array_column(
     avisosDaConfiguracaoDeEnvio(['WHATSAPP_API_URL' => 'u', 'WHATSAPP_TOKEN' => 't', 'SMTP_REMETENTE' => 'a@b.br']), 'texto')), 'WHATSAPP_TEMPLATE'));
@@ -1404,103 +1413,82 @@ afirmar('ano letivo: exceção de aluno que não é ativo da escola é recusada'
     planoDoEncerramento($turmasAno, [['id_sala' => 30, 'destino' => 'concluiu']], [['id_aluno' => 77, 'destino' => 'manter']])[1] !== null);
 afirmar('ano letivo: id em texto não vale ("10" não é a turma 10)', planoDoEncerramento($turmasAno, [['id_sala' => '10', 'destino' => 'concluiu']], [])[1] !== null);
 
-// ---------- canais de envio da escola (migração 015) ----------
-$chaveBrevo = 'xkeysib-' . str_repeat('a1', 20);
-[$canalEmail, $erroCanal] = lerCanalDeEnvio(
-    ['provedor' => 'brevo', 'remetente' => ' Secretaria@Escola.test ', 'nome_remetente' => "E.E. Maria\n<Nilde>", 'credencial' => $chaveBrevo], 'email', null);
-afirmar('canal e-mail: Brevo válido, remetente em minúsculas', $erroCanal === null && $canalEmail['remetente'] === 'secretaria@escola.test'
-    && $canalEmail['provedor'] === 'brevo' && $canalEmail['credencial'] === $chaveBrevo);
-afirmar('canal e-mail: nome sem quebra de linha nem < >', $canalEmail['nome_remetente'] === 'E.E. Maria Nilde');
-afirmar('canal e-mail: chave SMTP da Brevo é explicada',
-    str_contains((string) lerCanalDeEnvio(['provedor' => 'brevo', 'remetente' => 'a@b.test', 'credencial' => 'xsmtpsib-' . str_repeat('a', 30)], 'email', null)[1], 'SMTP'));
-afirmar('canal e-mail: chave com espaço é recusada',
-    lerCanalDeEnvio(['provedor' => 'brevo', 'remetente' => 'a@b.test', 'credencial' => 'xkeysib-abc def' . str_repeat('a', 20)], 'email', null)[1] !== null);
-afirmar('canal e-mail: Resend com Gmail manda usar a Brevo',
-    str_contains((string) lerCanalDeEnvio(['provedor' => 'resend', 'remetente' => 'escola@gmail.com', 'credencial' => 're_' . str_repeat('a', 30)], 'email', null)[1], 'Brevo'));
-afirmar('canal e-mail: sem chave na criação é recusado', lerCanalDeEnvio(['provedor' => 'brevo', 'remetente' => 'a@b.test'], 'email', null)[1] !== null);
-afirmar('canal e-mail: sem chave mantém a gravada do mesmo provedor',
-    lerCanalDeEnvio(['provedor' => 'brevo', 'remetente' => 'a@b.test'], 'email', ['provedor' => 'brevo'])[0]['credencial'] === null);
-afirmar('canal e-mail: trocar de provedor exige chave nova',
-    lerCanalDeEnvio(['provedor' => 'resend', 'remetente' => 'a@escola.test'], 'email', ['provedor' => 'brevo'])[1] !== null);
-afirmar('canal e-mail: provedor desconhecido é recusado', lerCanalDeEnvio(['provedor' => 'sendgrid', 'remetente' => 'a@b.test', 'credencial' => $chaveBrevo], 'email', null)[1] !== null);
-afirmar('canal inválido', lerCanalDeEnvio([], 'sms', null)[1] !== null);
-$tokenMeta = 'EAA' . str_repeat('x', 60);
-[$canalWhats, $erroCanal] = lerCanalDeEnvio(
-    ['numero' => '(11) 99999-1111', 'id_numero' => '106540352242922', 'modelo' => 'aviso_escola', 'credencial' => $tokenMeta], 'whatsapp', null);
-afirmar('canal WhatsApp: número com DDD ganha o 55 e o idioma padrão', $erroCanal === null && $canalWhats['remetente'] === '5511999991111'
-    && $canalWhats['idioma_modelo'] === 'pt_BR' && $canalWhats['provedor'] === 'meta');
-afirmar('canal WhatsApp: modelo fora do padrão da Meta é recusado',
-    lerCanalDeEnvio(['numero' => '11999991111', 'id_numero' => '106540352242922', 'modelo' => 'Aviso Escola', 'credencial' => $tokenMeta], 'whatsapp', null)[1] !== null);
-afirmar('canal WhatsApp: o telefone no lugar do ID é recusado',
-    lerCanalDeEnvio(['numero' => '11999991111', 'id_numero' => '119999', 'modelo' => 'aviso', 'credencial' => $tokenMeta], 'whatsapp', null)[1] !== null);
-afirmar('canal WhatsApp: número sem DDD é recusado',
-    lerCanalDeEnvio(['numero' => '99991111', 'id_numero' => '106540352242922', 'modelo' => 'aviso', 'credencial' => $tokenMeta], 'whatsapp', null)[1] !== null);
-
-$sendersBrevo = fn(bool $ativo) => json_encode(['senders' => [['email' => 'sec@escola.test', 'active' => $ativo]]]);
-afirmar('Brevo: remetente ativo confere', interpretarRemetentesBrevo(200, $sendersBrevo(true), 'sec@escola.test')['situacao'] === 'ok');
-afirmar('Brevo: remetente sem confirmar é recusado', interpretarRemetentesBrevo(200, $sendersBrevo(false), 'sec@escola.test')['situacao'] === 'recusado');
-afirmar('Brevo: remetente que não está na conta é recusado', interpretarRemetentesBrevo(200, $sendersBrevo(true), 'outro@escola.test')['situacao'] === 'recusado');
-afirmar('Brevo: chave recusada', interpretarRemetentesBrevo(401, '{"code":"unauthorized"}', 'sec@escola.test')['situacao'] === 'recusado');
-afirmar('Brevo: fora do ar fica inconclusivo', interpretarRemetentesBrevo(0, null, 'sec@escola.test')['situacao'] === 'inconclusivo');
-afirmar('Resend: domínio verificado confere',
-    interpretarDominiosResend(200, json_encode(['data' => [['name' => 'escola.test', 'status' => 'verified']]]), 'sec@escola.test')['situacao'] === 'ok');
-afirmar('Resend: domínio pendente é recusado',
-    interpretarDominiosResend(200, json_encode(['data' => [['name' => 'escola.test', 'status' => 'pending']]]), 'sec@escola.test')['situacao'] === 'recusado');
-afirmar('Resend: chave só de envio fica inconclusiva',
-    interpretarDominiosResend(401, json_encode(['name' => 'restricted_api_key', 'message' => 'restricted']), 'sec@escola.test')['situacao'] === 'inconclusivo');
-afirmar('Meta: o ID é do mesmo número', interpretarNumeroMeta(200, json_encode(['display_phone_number' => '+55 11 99999-1111']), '5511999991111')['situacao'] === 'ok');
-afirmar('Meta: o ID é de outro número', interpretarNumeroMeta(200, json_encode(['display_phone_number' => '+55 11 98888-2222']), '5511999991111')['situacao'] === 'recusado');
-afirmar('Meta: token vencido (190) é explicado',
-    str_contains(interpretarNumeroMeta(401, json_encode(['error' => ['code' => 190, 'message' => 'x']]), '5511999991111')['texto'], 'token'));
-
-// Sem conferência, só o remetente/número que a escola já tem é gravado.
-$foraDoAr = interpretarRemetentesBrevo(0, null, 'secretaria@escola.test');
-$chaveRestrita = interpretarDominiosResend(401, json_encode(['name' => 'restricted_api_key']), 'secretaria@escola.test');
-$emailGravado = ['remetente' => 'Secretaria@Escola.test', 'id_numero' => null];
-afirmar('sem conferir: remetente novo (escola sem canal) é recusado, tente de novo',
-    str_contains((string) motivoParaNaoGravarSemConferir(null, $canalEmail, $foraDoAr), 'alguns minutos'));
-afirmar('sem conferir: o remetente que a escola já tem é gravado de novo',
-    motivoParaNaoGravarSemConferir($emailGravado, $canalEmail, $foraDoAr) === null);
-afirmar('sem conferir: trocar para outro remetente é recusado',
-    motivoParaNaoGravarSemConferir(['remetente' => 'outro@escola.test', 'id_numero' => null], $canalEmail, $foraDoAr) !== null);
-afirmar('sem conferir: chave do Resend só de envio pede uma com acesso total',
-    str_contains((string) motivoParaNaoGravarSemConferir(null, ['provedor' => 'resend'] + $canalEmail, $chaveRestrita), 'acesso total'));
-afirmar('conferido (ok ou recusado) não passa por essa regra',
-    motivoParaNaoGravarSemConferir(null, $canalEmail, ['situacao' => 'ok', 'texto' => '']) === null);
-$foraDoArMeta = interpretarNumeroMeta(0, null, '5511999991111');
-afirmar('sem conferir: o número que a escola já tem é gravado de novo',
-    motivoParaNaoGravarSemConferir(['remetente' => '5511999991111', 'id_numero' => '106540352242922'], $canalWhats, $foraDoArMeta) === null);
-afirmar('sem conferir: o mesmo número com outro ID da Meta é recusado',
-    str_contains((string) motivoParaNaoGravarSemConferir(['remetente' => '5511999991111', 'id_numero' => '106540352242999'], $canalWhats, $foraDoArMeta), 'número novo'));
-afirmar('sem conferir: número novo é recusado',
-    motivoParaNaoGravarSemConferir(['remetente' => '5511988882222', 'id_numero' => '106540352242922'], $canalWhats, $foraDoArMeta) !== null);
-
+// ---------- envio pelos canais do BioFrequência (migração 026) ----------
+afirmar('nome para exibir: Title Case com da/de/do/dos/e em minúsculas', nomeParaExibicao('  JOÃO DA SILVA E  SOUZA ') === 'João da Silva e Souza'
+    && nomeParaExibicao('ANA-MARIA DOS SANTOS') === 'Ana-Maria dos Santos' && nomeParaExibicao('DE PAULA') === 'De Paula');
+afirmar('assunto do aviso: "Aviso da <Escola>: <Aluno>"', assuntoDoAviso('E.E. Maria Nilde', 'CARLA TESTE DE SOUZA') === 'Aviso da E.E. Maria Nilde: Carla Teste de Souza');
 afirmar('remetente: nome com ponto vai entre aspas', remetenteFormatado('E.E. Maria', 'a@b.test') === '"E.E. Maria" <a@b.test>');
 afirmar('remetente: nome simples sem aspas', remetenteFormatado('Escola Maria', 'a@b.test') === 'Escola Maria <a@b.test>');
-afirmar('remetente: sem nome, só o e-mail', remetenteFormatado(null, 'a@b.test') === 'a@b.test');
+afirmar('remetente: sem nome, só o e-mail; quebra de linha e < > saem do nome', remetenteFormatado(null, 'a@b.test') === 'a@b.test'
+    && remetenteFormatado("Escola\n<X>", 'a@b.test') === 'Escola X <a@b.test>');
 afirmar('Brevo: nome entre aspas vira o nome do remetente',
     pedidoDeEmail('brevo', 'k', '"E.E. Maria" <a@b.test>', 'x@y.test', 's', 't')['corpo']['sender'] === ['name' => 'E.E. Maria', 'email' => 'a@b.test']);
-afirmar('credencial não aparece em JSON', !str_contains((string) json_encode(['c' => new Credencial('xkeysib-segredo')]), 'xkeysib-segredo'));
-afirmar('credencial não aparece no print_r nem no var_dump', !str_contains(print_r(new Credencial('xkeysib-segredo'), true), 'xkeysib-segredo'));
-afirmar('credencial: o valor sai só por valor()', (new Credencial('xkeysib-segredo'))->valor() === 'xkeysib-segredo');
-$corpoDaEscola = corpoWhatsapp('5511999990001', "Linha 1\nLinha 2", 'aviso_escola', 'pt_BR');
-afirmar('WhatsApp da escola: modelo e idioma do canal, texto numa linha', $corpoDaEscola['type'] === 'template'
-    && $corpoDaEscola['template']['name'] === 'aviso_escola' && $corpoDaEscola['template']['language']['code'] === 'pt_BR'
-    && $corpoDaEscola['template']['components'][0]['parameters'][0]['text'] === 'Linha 1 Linha 2');
-$mestraTeste = str_repeat("\x01", 32);
-$chaveCanais = chaveDosCanaisDeEnvio($mestraTeste);
-afirmar('chave dos canais: 32 bytes e diferente da chave da biometria', strlen($chaveCanais) === 32 && $chaveCanais !== $mestraTeste);
-afirmar('credencial de uma escola não abre como de outra',
-    decifrarDado(cifrarDado('k', $chaveCanais, contextoDaCredencial(1, 'email')), $chaveCanais, contextoDaCredencial(2, 'email')) === null
-    && decifrarDado(cifrarDado('k', $chaveCanais, contextoDaCredencial(1, 'email')), $chaveCanais, contextoDaCredencial(1, 'email')) === 'k');
-afirmar('provedores: o canal da escola conta como envio automático', provedoresConfigurados(['canais' => ['email' => ['x'], 'whatsapp' => ['y']]]) === ['whatsapp' => true, 'email' => true]);
+$corpoModelo = corpoWhatsapp('5511999990001', "Linha 1\nLinha 2", 'aviso_escola', 'pt_BR');
+afirmar('WhatsApp: modelo e idioma, texto numa linha', $corpoModelo['type'] === 'template'
+    && $corpoModelo['template']['name'] === 'aviso_escola' && $corpoModelo['template']['language']['code'] === 'pt_BR'
+    && $corpoModelo['template']['components'][0]['parameters'][0]['text'] === 'Linha 1 Linha 2');
+afirmar('WhatsApp: o rodapé diz de quem é, que o número não lê respostas e como sair',
+    comRodapeDoWhatsapp("Aviso.\n", 'E.E. Teste') === "Aviso.\n\nEnviado por E.E. Teste via BioFrequência. Este número não recebe respostas: "
+    . 'para falar com a escola, use o contato dela. Para não receber mais mensagens por aqui, responda SAIR.');
+$emailAviso = emailDoAviso('E.E. <Teste>', "Primeiro parágrafo.\nLinha 2.\n\nSegundo & último.", true, '#0a7d33');
+afirmar('e-mail do aviso: texto com o rodapé "Enviado por <Escola> via BioFrequência"',
+    $emailAviso['texto'] === "Primeiro parágrafo.\nLinha 2.\n\nSegundo & último.\n\n--\nEnviado por E.E. <Teste> via BioFrequência.\nPara falar com a escola, é só responder este e-mail.");
+afirmar('e-mail do aviso: HTML com o nome e a cor da escola no cabeçalho, parágrafos e tudo escapado',
+    str_contains($emailAviso['html'], 'background:#0a7d33') && str_contains($emailAviso['html'], 'E.E. &lt;Teste&gt;</td>')
+    && substr_count($emailAviso['html'], '<p style') === 2 && str_contains($emailAviso['html'], 'Primeiro parágrafo.<br>')
+    && str_contains($emailAviso['html'], 'Segundo &amp; último.') && str_contains($emailAviso['html'], 'via BioFrequência.<br>'));
+afirmar('e-mail do aviso: cor inválida cai na padrão; sem e-mail para respostas, diz para usar o contato da escola',
+    str_contains(emailDoAviso('E', 'Oi', false, 'red;x:1')['html'], 'background:' . COR_PADRAO_DO_EMAIL)
+    && str_ends_with(emailDoAviso('E', 'Oi', false)['texto'], 'use o contato dela.'));
+putenv('EMAIL_API_URL=https://api.brevo.com/v3/smtp/email');
+putenv('EMAIL_API_TOKEN=token-conta');
+putenv('EMAIL_REMETENTE=BioFrequência <conta@bio.test>');
+afirmar('e-mail dos avisos: sem EMAIL_AVISOS_*, usa a conta do sistema', provedorHttpDeEmail(true) === provedorHttpDeEmail()
+    && provedorHttpDeEmail()['remetente'] === 'BioFrequência <conta@bio.test>' && emailConfigurado(true));
+putenv('EMAIL_AVISOS_REMETENTE=Avisos <avisos@bio.test>');
+putenv('EMAIL_AVISOS_API_TOKEN=token-avisos');
+afirmar('e-mail dos avisos: EMAIL_AVISOS_* vale para os avisos; a conta continua com EMAIL_*',
+    provedorHttpDeEmail(true) === ['url' => 'https://api.brevo.com/v3/smtp/email', 'token' => 'token-avisos', 'remetente' => 'Avisos <avisos@bio.test>']
+    && provedorHttpDeEmail()['token'] === 'token-conta' && remetenteDoSistema() === 'avisos@bio.test');
+foreach (['EMAIL_API_URL', 'EMAIL_API_TOKEN', 'EMAIL_REMETENTE', 'EMAIL_AVISOS_REMETENTE', 'EMAIL_AVISOS_API_TOKEN'] as $variavel) {
+    putenv($variavel);
+}
+afirmar('e-mail: sem provedor nenhum, não configurado', provedorHttpDeEmail(true) === null && !emailConfigurado(true));
+afirmar('descadastro: guarda só o hash dos dígitos', hashDoTelefone('+55 (11) 99999-0001') === hash('sha256', '5511999990001'));
+$segredoMeta = 'segredo-do-app';
+$corpoMeta = '{"entry":[]}';
+afirmar('webhook: assinatura da Meta confere (sha256=HMAC do corpo)',
+    assinaturaDoWebhookValida($corpoMeta, 'sha256=' . hash_hmac('sha256', $corpoMeta, $segredoMeta), $segredoMeta)
+    && assinaturaDoWebhookValida($corpoMeta, 'SHA256=' . strtoupper(hash_hmac('sha256', $corpoMeta, $segredoMeta)), $segredoMeta));
+afirmar('webhook: assinatura errada, ausente, sem prefixo ou sem segredo é recusada',
+    !assinaturaDoWebhookValida($corpoMeta, 'sha256=' . hash_hmac('sha256', $corpoMeta . ' ', $segredoMeta), $segredoMeta)
+    && !assinaturaDoWebhookValida($corpoMeta, null, $segredoMeta) && !assinaturaDoWebhookValida($corpoMeta, hash_hmac('sha256', $corpoMeta, $segredoMeta), $segredoMeta)
+    && !assinaturaDoWebhookValida($corpoMeta, 'sha256=' . hash_hmac('sha256', $corpoMeta, ''), ''));
+afirmar('webhook: a confirmação do endereço devolve o challenge só com o token certo',
+    desafioDoWebhook(['hub_mode' => 'subscribe', 'hub_verify_token' => 'tk', 'hub_challenge' => '123'], 'tk') === '123'
+    && desafioDoWebhook(['hub_mode' => 'subscribe', 'hub_verify_token' => 'x', 'hub_challenge' => '123'], 'tk') === null
+    && desafioDoWebhook(['hub_mode' => 'outro', 'hub_verify_token' => 'tk', 'hub_challenge' => '123'], 'tk') === null
+    && desafioDoWebhook(['hub_mode' => 'subscribe', 'hub_verify_token' => '', 'hub_challenge' => '1'], '') === null);
+afirmar('webhook: SAIR, sair!, Parar. pedem descadastro; frase com sair não', pedidoDeDescadastro(' SAIR ') && pedidoDeDescadastro('sair!')
+    && pedidoDeDescadastro('Parar.') && pedidoDeDescadastro('stop') && !pedidoDeDescadastro('quero sair da lista') && !pedidoDeDescadastro('Obrigado'));
+$eventoMeta = ['entry' => [['changes' => [['value' => ['messages' => [
+    ['from' => '5511999990001', 'type' => 'text', 'text' => ['body' => 'Sair']],
+    ['from' => '5511999990002', 'type' => 'text', 'text' => ['body' => 'Obrigada!']],
+    ['from' => '5511999990003', 'type' => 'button', 'button' => ['text' => 'PARAR']],
+    ['from' => '5511999990001', 'type' => 'text', 'text' => ['body' => 'SAIR']],
+    ['from' => '5511999990004', 'type' => 'image'],
+]]]]]]];
+afirmar('webhook: os telefones que pediram para sair (texto e botão), sem repetir',
+    telefonesQuePediramParaSair($eventoMeta) === ['5511999990001', '5511999990003'] && telefonesQuePediramParaSair(['entry' => 'x']) === []);
 afirmar('recusa: domínio não verificado explicado em português', str_contains(motivoDaFalhaDoProvedor(403,
     json_encode(['message' => 'The biofrequencia.vercel.app domain is not verified. Please, add and verify your domain.']), 'e-mail'), 'domínio do remetente não está verificado'));
 afirmar('recusa: token da Meta vencido explicado', str_contains(motivoDaFalhaDoProvedor(401,
     json_encode(['error' => ['message' => 'Error validating access token', 'code' => 190]]), 'WhatsApp'), 'token do WhatsApp'));
 afirmar('recusa: desconhecida fica só com o código e a mensagem', motivoDaFalhaDoProvedor(500, json_encode(['message' => 'boom']), 'e-mail') === 'e-mail: o provedor recusou (HTTP 500) - boom');
-afirmar('diagnóstico: provedores falsos no ambiente viram erro', in_array('erro', array_column(
-    avisosDaConfiguracaoDeEnvio(['PROVEDORES_FALSOS_URL' => 'http://127.0.0.1:8099']), 'nivel'), true));
+afirmar('diagnóstico: Brevo com remetente Gmail avisa do @brevosend.com', str_contains(implode(' ', array_column(avisosDaConfiguracaoDeEnvio([
+    'EMAIL_API_URL' => 'https://api.brevo.com/v3/smtp/email', 'EMAIL_API_TOKEN' => 'k', 'EMAIL_REMETENTE' => 'Escola <escola@gmail.com>']), 'texto')), 'brevosend.com'));
+afirmar('diagnóstico: WhatsApp sem o webhook avisa que o SAIR não é tratado', str_contains(implode(' ', array_column(avisosDaConfiguracaoDeEnvio([
+    'WHATSAPP_API_URL' => 'https://graph.facebook.com/v23.0/123/messages', 'WHATSAPP_TOKEN' => 't', 'WHATSAPP_TEMPLATE' => 'aviso']), 'texto')), 'SAIR'));
 
 // ---------- contato comercial do site (migração 017) ----------
 $contatoBase = ['nome' => 'Ana Lima', 'email' => 'ana@escola.test', 'mensagem' => 'Quero conhecer o sistema.', 'consentimento' => true, 'site' => ''];
@@ -1782,7 +1770,7 @@ afirmar('bloqueio: os únicos endpoints sem autenticar() são os públicos, o do
     // App da família: autenticação própria (Authentication/familia.php), fora do bloqueio da equipe.
     'familia/avisos.php', 'familia/entrar.php', 'familia/filhos.php', 'familia/perfil.php', 'familia/registros.php',
     'familia/sair.php', 'familia/solicitarCodigo.php',
-    'health.php', 'notificacao/resumoPeriodico.php',
+    'health.php', 'notificacao/resumoPeriodico.php', 'notificacao/whatsappWebhook.php',
     'ocorrencia/enviarOcorrencia.php', 'pagamento/webhook.php', 'publico/contato.php', 'user/addCoord.php', 'user/marcarFalta.php',
     'user/selectCoord.php', 'user/verificarEmail.php',
 ]);
@@ -1896,32 +1884,25 @@ afirmar('família: as escolas dos cadastros aparecem uma vez cada', escolasParaF
     ['id_escola' => 2, 'nome_escola' => 'B', 'municipio' => null]]) === [
     ['id_escola' => 2, 'nome_escola' => 'B', 'municipio' => null], ['id_escola' => 1, 'nome_escola' => 'A', 'municipio' => 'X']]);
 
-// O portão do envio automático (entregarMensagem): nada vai ao provedor.
+// O portão do envio automático (entregarMensagem): no Básico nada vai ao provedor sem o "Enviar" da escola.
 $respTeste = ['telefone_responsavel' => '(11) 99999-0001', 'email_responsavel' => 'resp@exemplo.test'];
-$canalProprio = ['whatsapp' => ['credencial' => null, 'remetente' => '5511333300001'], 'email' => ['credencial' => null, 'remetente' => 'sec@escola.test']];
-afirmar('plano Básico: sem envio automático, nem com canal próprio', provedoresConfigurados(['envio_automatico' => false, 'canais' => $canalProprio]) === ['whatsapp' => false, 'email' => false]);
-afirmar('plano Básico: WhatsApp vira o link wa.me, mesmo com canal próprio', entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Olá, tudo bem?', null,
-    ['envio_automatico' => false, 'canais' => $canalProprio]) === [ENVIO_SEM_PROVEDOR, 'https://wa.me/5511999990001?text=Ol%C3%A1%2C%20tudo%20bem%3F', null, null]);
+afirmar('canais do BioFrequência: valem em qualquer plano (só o servidor configura)',
+    provedoresConfigurados() === ['whatsapp' => whatsappConfigurado(), 'email' => emailConfigurado(true)]);
+afirmar('plano Básico: o WhatsApp fica pendente com o texto (sem link wa.me)', entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Olá, tudo bem?', null,
+    ['envio_automatico' => false, 'nome' => 'Escola']) === [ENVIO_SEM_PROVEDOR, 'Olá, tudo bem?', null, null]);
 afirmar('plano Básico: e-mail fica pendente com o texto (sem remetente)', entregarMensagem('email', $respTeste, 'Aviso', 'Olá.', null,
-    ['envio_automatico' => false, 'canais' => $canalProprio]) === [ENVIO_SEM_PROVEDOR, 'Olá.', null, null]);
+    ['envio_automatico' => false]) === [ENVIO_SEM_PROVEDOR, 'Olá.', null, null]);
 afirmar('plano Básico: sem contato continua erro', entregaManual('email', ['email_responsavel' => ''], 'Olá.')[0] === ENVIO_FALHOU
     && entregaManual('whatsapp', ['telefone_responsavel' => '123'], 'Olá.')[0] === ENVIO_FALHOU);
+afirmar('"Enviar" da escola no Básico: vai ao canal do BioFrequência (aqui sem provedor: continua pendente, sem remetente)',
+    entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Oi', null, ['envio_automatico' => false, 'nome' => 'Escola'], true) === [ENVIO_SEM_PROVEDOR, 'Oi', null, null]
+    && entregarMensagem('whatsapp', ['telefone_responsavel' => '123'], 'Aviso', 'Oi', null, ['envio_automatico' => false], true)[0] === ENVIO_FALHOU);
 putenv('COBRANCA_ATIVA=1');
 afirmar('cobrança ligada: sem saber a escola, o envio é manual', entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Oi', null, null)[0] === ENVIO_SEM_PROVEDOR);
 afirmar('cobrança ligada: a escola que diz ter envio automático, sem como conferir o plano no banco, fica no envio manual',
-    entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Oi', null, ['envio_automatico' => true, 'canais' => $canalProprio])[0] === ENVIO_SEM_PROVEDOR
+    entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Oi', null, ['envio_automatico' => true])[0] === ENVIO_SEM_PROVEDOR
     && envioAutomaticoNaEntrega(['id_escola' => 1, 'envio_automatico' => true]) === false && envioAutomaticoNaEntrega(['envio_automatico' => false]) === false);
 putenv('COBRANCA_ATIVA');
-afirmar('linkEmail: mailto com assunto e texto, quebras como %0D%0A',
-    linkEmail('resp@exemplo.test', 'Aviso da escola', "Linha 1\nLinha 2") === 'mailto:resp@exemplo.test?subject=Aviso%20da%20escola&body=Linha%201%0D%0ALinha%202');
-afirmar('link manual: e-mail pendente ou com erro ganha o mailto (assunto padrão sem assunto)',
-    linkManualDaNotificacao('email', 'pendente', 'Oi', null, 'resp@exemplo.test', null) === 'mailto:resp@exemplo.test?subject=Aviso%20da%20escola&body=Oi'
-    && str_starts_with((string) linkManualDaNotificacao('email', 'erro', 'Oi', null, 'resp@exemplo.test', 'Assunto'), 'mailto:'));
-afirmar('link manual: enviada ou sem contato não tem link', linkManualDaNotificacao('email', 'enviada', 'Oi', null, 'resp@exemplo.test', 'A') === null
-    && linkManualDaNotificacao('email', 'pendente', 'Oi', null, '', 'A') === null && linkManualDaNotificacao('whatsapp', 'pendente', 'Oi', null, null, null) === null);
-afirmar('link manual: WhatsApp gravado como link fica igual; texto com telefone vira wa.me',
-    linkManualDaNotificacao('whatsapp', 'pendente', 'https://wa.me/5511999990001?text=Oi', null, null, null) === 'https://wa.me/5511999990001?text=Oi'
-    && linkManualDaNotificacao('whatsapp', 'erro', 'Oi', '11999990001', null, null) === 'https://wa.me/5511999990001?text=Oi');
 
 // Asaas: o corpo dos pedidos.
 $corpoAssinatura = corpoDaAssinaturaAsaas('cus_1', 'pro', '2027-03-13', 7, 'carteira-do-socio', 50.0, 'https://site.test/');

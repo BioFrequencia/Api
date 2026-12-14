@@ -1,33 +1,39 @@
 <?php
 require_once __DIR__ . '/notificacao.php';
 require_once __DIR__ . '/provedores.php';
+require_once __DIR__ . '/validacao.php';
 
 /**
  * Envio de mensagens aos responsáveis: WhatsApp e e-mail. Quem decide
  * QUANDO avisar é helpers/avisos.php; aqui fica só COMO a mensagem sai.
  *
- * O envio só sai sozinho com provedor configurado por variável de
- * ambiente (nenhum token fica no código):
+ * Todos os avisos saem pelos canais do BioFrequência, configurados só no
+ * servidor (nenhuma escola cadastra chave, token ou número):
  *
- *   WHATSAPP_API_URL, WHATSAPP_TOKEN   API do WhatsApp (formato da Meta
- *                                      Cloud API)
- *   WHATSAPP_TEMPLATE                  opcional: modelo aprovado pela Meta,
- *                                      com uma variável ({{1}}) que recebe
- *                                      a mensagem - fora da janela de 24 h
- *                                      a Meta só entrega modelos
+ *   WHATSAPP_API_URL, WHATSAPP_TOKEN   o número de WhatsApp do
+ *                                      BioFrequência (Meta Cloud API; o ID
+ *                                      do número vai no endereço)
+ *   WHATSAPP_TEMPLATE                  modelo aprovado pela Meta, com uma
+ *                                      variável ({{1}}) que recebe a
+ *                                      mensagem - fora da janela de 24 h a
+ *                                      Meta só entrega modelos
  *   WHATSAPP_TEMPLATE_IDIOMA           idioma do modelo (padrão pt_BR)
- *   EMAIL_*, SMTP_REMETENTE            e-mail (ver helpers/provedores.php)
+ *   EMAIL_AVISOS_*                     a conta de e-mail dos avisos (ver
+ *                                      provedorHttpDeEmail); a da conta e do
+ *                                      sistema é a EMAIL_*
  *
- * Sem provedor - o estado de um TCC sem conta paga - a mensagem fica na
- * fila de Notificações com um link wa.me pronto, que a coordenação clica e
- * manda pelo WhatsApp dela; o e-mail pendente ganha um link mailto: com o
- * assunto e o texto prontos. Funciona sem credencial nenhuma e não finge
- * um envio que não aconteceu. É também o caminho do plano Básico
- * (helpers/plano.php).
+ * A equipe da escola nunca entra nessas contas (veria as mensagens das
+ * outras escolas). Cada mensagem leva o nome da escola ("<Escola> via
+ * BioFrequência"); no e-mail, a resposta vai para o e-mail da escola. O
+ * número do BioFrequência não lê respostas: o texto pede para falar direto
+ * com a escola, e o "SAIR" é tratado sozinho (notificacao/whatsappWebhook.php).
+ *
+ * Sem o canal configurado, nada é fingido: a mensagem fica pendente e a
+ * tela diz que o canal ainda não está disponível.
  *
  * Resultado gravado por mensagem: 'Enviado' (provedor aceitou),
- * 'Pendente' (sem provedor: fila manual) ou 'Erro' (havia provedor e o
- * envio falhou - fica registrado para a coordenação ver e tratar).
+ * 'Pendente' (esperando o "Enviar" da escola, ou canal indisponível) ou
+ * 'Erro' (o envio falhou - fica registrado para a escola ver e tratar).
  */
 
 function telefoneParaWhatsapp(?string $telefone): ?string {
@@ -42,47 +48,10 @@ function telefoneParaWhatsapp(?string $telefone): ?string {
     return strlen($digitos) <= 11 ? '55' . $digitos : $digitos;
 }
 
-function linkWhatsapp(string $telefoneInternacional, string $mensagem): string {
-    return 'https://wa.me/' . $telefoneInternacional . '?text=' . rawurlencode($mensagem);
-}
-
 /**
- * "mailto:" com o assunto e o texto prontos: a coordenação clica e manda
- * pelo e-mail dela (e-mail pendente, sem envio automático). Quebras de
- * linha como %0D%0A (RFC 6068). Função pura.
- */
-function linkEmail(string $email, string $assunto, string $mensagem): string {
-    $corpo = str_replace("\n", "\r\n", str_replace("\r\n", "\n", $mensagem));
-    return 'mailto:' . str_replace('%40', '@', rawurlencode(trim($email)))
-        . '?subject=' . rawurlencode($assunto) . '&body=' . rawurlencode($corpo);
-}
-
-/**
- * O link para a coordenação mandar por fora uma mensagem que não saiu
- * sozinha (pendente ou com erro): wa.me no WhatsApp, mailto: no e-mail.
- * null quando já foi enviada ou falta o contato. Função pura.
- */
-function linkManualDaNotificacao(string $canal, string $status, string $mensagem, ?string $telefone, ?string $email, ?string $assunto): ?string {
-    if ($status === 'enviada') {
-        return null;
-    }
-    $texto = textoDaMensagemGravada($mensagem);
-    if ($canal === 'email') {
-        $email = trim((string) $email);
-        $assunto = trim((string) $assunto);
-        return $email === '' ? null : linkEmail($email, $assunto === '' ? 'Aviso da escola' : $assunto, $texto);
-    }
-    if (str_starts_with($mensagem, 'https://wa.me/')) {
-        return $mensagem;
-    }
-    $numero = telefoneParaWhatsapp($telefone);
-    return $numero === null ? null : linkWhatsapp($numero, $texto);
-}
-
-/**
- * O texto de uma mensagem gravada. Sem provedor, o WhatsApp fica gravado
- * como o link wa.me (com o texto dentro) - e, antes da migração 011, também
- * quando o provedor falhava: "Tentar de novo" manda o texto, não o link.
+ * O texto de uma mensagem gravada. Antes da migração 026, o WhatsApp sem
+ * envio automático ficava gravado como um link wa.me (com o texto dentro):
+ * o "Enviar" manda o texto, não o link.
  */
 function textoDaMensagemGravada(string $mensagem): string {
     if (!str_starts_with($mensagem, 'https://wa.me/')) {
@@ -95,14 +64,6 @@ function textoDaMensagemGravada(string $mensagem): string {
     parse_str($consulta, $parametros);
     $texto = $parametros['text'] ?? null;
     return is_string($texto) && trim($texto) !== '' ? $texto : $mensagem;
-}
-
-/**
- * @return array{0: string, 1: ?string} [ENVIO_*, motivo da falha]
- *   Sem provedor: fica na fila. $responderPara: o e-mail de contato da escola.
- */
-function enviarEmailResponsavel(string $destino, string $assunto, string $mensagem, ?string $chave = null, ?string $responderPara = null): array {
-    return enviarEmailDetalhado($destino, $assunto, $mensagem, null, $chave, $responderPara);
 }
 
 /**
@@ -155,7 +116,7 @@ function enviarWhatsappResponsavel(string $telefone, string $mensagem): array {
     $url = getenv('WHATSAPP_API_URL');
     $token = getenv('WHATSAPP_TOKEN');
     if (!$url || !$token) {
-        return [ENVIO_SEM_PROVEDOR, null]; // sem provedor: fica na fila com o link wa.me
+        return [ENVIO_SEM_PROVEDOR, null]; // canal ainda não disponível: fica pendente
     }
     return postarNoProvedor($url, $token, corpoWhatsapp($telefone, $mensagem), 'WhatsApp');
 }
@@ -166,4 +127,95 @@ function statusPorResultadoEnvio(string $resultado): string {
         ENVIO_FALHOU => NOTIFICACAO_ERRO,
         default      => NOTIFICACAO_PENDENTE,
     };
+}
+
+/** O WhatsApp do BioFrequência está configurado no servidor? */
+function whatsappConfigurado(): bool {
+    return trim((string) getenv('WHATSAPP_API_URL')) !== '' && trim((string) getenv('WHATSAPP_TOKEN')) !== '';
+}
+
+/** "Aviso da E.E. Exemplo: João da Silva" (o nome do aluno sai da caixa alta). Função pura. */
+function assuntoDoAviso(string $escola, string $aluno): string {
+    return mb_substr('Aviso da ' . trim($escola) . ': ' . nomeParaExibicao($aluno), 0, 150);
+}
+
+/** "E.E. Exemplo via BioFrequência": o nome no remetente e nos rodapés. Função pura. */
+function escolaViaBioFrequencia(string $escola): string {
+    return trim($escola) . ' via BioFrequência';
+}
+
+/**
+ * O fim de toda mensagem de WhatsApp: de quem é, que o número não lê
+ * respostas e como parar de receber. Função pura.
+ */
+function rodapeDoWhatsapp(string $escola): string {
+    return 'Enviado por ' . escolaViaBioFrequencia($escola)
+        . '. Este número não recebe respostas: para falar com a escola, use o contato dela. '
+        . 'Para não receber mais mensagens por aqui, responda SAIR.';
+}
+
+function comRodapeDoWhatsapp(string $mensagem, string $escola): string {
+    return rtrim($mensagem) . "\n\n" . rodapeDoWhatsapp($escola);
+}
+
+/** O fim de todo e-mail de aviso: de quem é e como falar com a escola. Função pura. */
+function rodapeDoEmail(string $escola, bool $temEmailParaResposta): string {
+    return 'Enviado por ' . escolaViaBioFrequencia($escola) . ".\n" . ($temEmailParaResposta
+        ? 'Para falar com a escola, é só responder este e-mail.'
+        : 'Este endereço não recebe respostas: para falar com a escola, use o contato dela.');
+}
+
+const COR_PADRAO_DO_EMAIL = '#452ff6';
+
+/**
+ * O e-mail de um aviso, em texto e em HTML: o nome da escola no cabeçalho
+ * (na cor dela, se tiver), a mensagem e o rodapé "Enviado por <Escola> via
+ * BioFrequência". $temEmailParaResposta: a escola cadastrou o e-mail para
+ * respostas (vai como Reply-To). Função pura.
+ *
+ * @return array{texto: string, html: string}
+ */
+function emailDoAviso(string $escola, string $mensagem, bool $temEmailParaResposta, ?string $cor = null): array {
+    $cor = $cor !== null && preg_match('/^#[0-9a-f]{6}$/i', $cor) ? $cor : COR_PADRAO_DO_EMAIL;
+    $rodape = rodapeDoEmail($escola, $temEmailParaResposta);
+    $e = fn(string $valor) => htmlspecialchars($valor, ENT_QUOTES, 'UTF-8');
+    $paragrafos = array_values(array_filter(array_map('trim', preg_split('/\R{2,}/u', trim($mensagem)) ?: [$mensagem]), fn($p) => $p !== ''));
+    $corpo = '';
+    foreach ($paragrafos as $paragrafo) {
+        $corpo .= '<p style="margin:0 0 16px">' . nl2br($e($paragrafo), false) . '</p>';
+    }
+    $html = '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+        . '<title>' . $e($escola) . '</title></head>'
+        . '<body style="margin:0;padding:24px 12px;background:#f4f4f7;font-family:Arial,Helvetica,sans-serif;color:#211f2b">'
+        . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden">'
+        . '<tr><td style="background:' . $cor . ';padding:20px 24px;color:#ffffff;font-size:18px;font-weight:bold">' . $e($escola) . '</td></tr>'
+        . '<tr><td style="padding:24px;font-size:15px;line-height:1.6">' . $corpo . '</td></tr>'
+        . '<tr><td style="padding:16px 24px;border-top:1px solid #e6e6ec;color:#5f6368;font-size:13px;line-height:1.5">'
+        . nl2br($e($rodape), false) . '</td></tr>'
+        . '</table></body></html>';
+    return ['texto' => rtrim($mensagem) . "\n\n--\n$rodape", 'html' => $html];
+}
+
+/** SHA-256 dos dígitos do telefone (com o 55): o descadastro não guarda o número. Função pura. */
+function hashDoTelefone(string $telefone): string {
+    return hash('sha256', preg_replace('/\D/', '', $telefone) ?? '');
+}
+
+/**
+ * O telefone respondeu SAIR ao número do BioFrequência? Sem banco (ou sem
+ * a migração 026), vale que não: o envio segue como antes.
+ */
+function whatsappDescadastrado(string $telefoneInternacional): bool {
+    $conexao = $GLOBALS['conexao'] ?? null;
+    if (!$conexao instanceof PDO) {
+        return false;
+    }
+    try {
+        $busca = $conexao->prepare("SELECT 1 FROM tb_descadastro_whatsapp WHERE telefone_hash = ?");
+        $busca->execute([hashDoTelefone($telefoneInternacional)]);
+        return $busca->fetchColumn() !== false;
+    } catch (PDOException $erro) {
+        error_log('[BioFrequenciaApi] Descadastro do WhatsApp não lido: ' . $erro->getMessage());
+        return false;
+    }
 }

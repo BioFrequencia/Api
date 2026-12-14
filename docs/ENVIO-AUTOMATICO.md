@@ -1,62 +1,52 @@
-# Envio automático por WhatsApp e e-mail
+# Envio de avisos por WhatsApp e e-mail
 
 Este guia diz o que contratar, o que configurar e como conferir o envio
 automático de mensagens aos responsáveis. O código já está pronto. O que
 falta são as contas nos provedores e as variáveis no Render.
 
-Enquanto não houver provedor, **nada é simulado**:
+## 0. Um número e um e-mail do BioFrequência para todas as escolas
 
-- **WhatsApp:** a mensagem fica em Notificações com um link `wa.me` pronto.
-  A coordenação clica e envia pelo WhatsApp da escola.
-- **E-mail:** a mensagem fica na fila, com a situação "pendente" e um link
-  `mailto:` pronto (abre o programa de e-mail com o destinatário, o assunto
-  e o texto preenchidos).
+Todo aviso às famílias, manual ou automático, sai por **um número de
+WhatsApp** (Cloud API da Meta, com modelo aprovado) e **um e-mail de
+avisos** do BioFrequência. A equipe da escola não acessa nenhum deles nem
+configura provedor: não há chave, token ou número na tela da escola.
 
-Com a cobrança ligada (`COBRANCA_ATIVA=1`), o envio automático é do **plano
-Pro**: a escola no Básico, ou com a mensalidade atrasada além da carência,
-fica no envio manual acima mesmo tendo canal próprio. Ver a seção 0.1 e
-`docs/COBRANCA.md`.
+- **E-mail:** sai como `"<Escola> via BioFrequência" <EMAIL_AVISOS_REMETENTE>`,
+  assunto `Aviso da <Escola>: <Aluno>` (nome do aluno em Title Case), em HTML
+  (cabeçalho com o nome da escola, corpo e rodapé "Enviado por <Escola> via
+  BioFrequência") e em texto. O responder-para é o **E-mail para respostas**
+  da escola (Escola › Dados › Contato com os responsáveis); sem ele, o rodapé
+  orienta a usar o contato da escola.
+- **WhatsApp:** o texto termina dizendo que o número não recebe respostas,
+  que a família fala direto com a escola e que **SAIR** encerra as mensagens
+  por ali. O webhook `notificacao/whatsappWebhook.php` confere a assinatura
+  da Meta (`X-Hub-Signature-256` com `WHATSAPP_APP_SECRET`), registra só o
+  hash do número em `tb_descadastro_whatsapp` (migração 026) e o próximo
+  envio para ele vira **erro** com o motivo, sem chamar a Meta.
+- **Conta separada:** `EMAIL_AVISOS_API_URL`, `EMAIL_AVISOS_API_TOKEN` e
+  `EMAIL_AVISOS_REMETENTE` são a conta dos avisos; cada uma vazia usa a
+  `EMAIL_*` correspondente. E-mails **da conta** (confirmar o e-mail, senha
+  nova, aprovação) saem por `EMAIL_REMETENTE`.
+
+Enquanto um canal não estiver configurado, **nada é simulado**: o aviso
+fica **pendente** em Notificações e a tela da escola diz que o envio por
+aquele canal ainda não está disponível. Quando o canal for ligado, a equipe
+clica em **Enviar** no aviso pendente.
 
 O sistema só marca **enviada** quando o provedor aceita o envio. Se o
 provedor recusa, a mensagem fica com **erro** e o motivo que ele deu.
 
-## 0. Cada escola com o próprio e-mail e WhatsApp
-
-Desde a migração 015, cada escola cadastra **os próprios canais** em
-**Escola › Envio automático** (só a gestão altera):
-
-| Canal | Provedor | O que a escola informa |
-| --- | --- | --- |
-| E-mail | Brevo (serve um e-mail comum, como um Gmail da escola) | o e-mail remetente já verificado na conta da Brevo e a chave de API (`xkeysib-...`) |
-| E-mail | Resend (domínio próprio da escola) | o e-mail no domínio verificado e a chave de API (`re_...`) |
-| WhatsApp | Cloud API da Meta | o número, o ID do número, o nome do modelo aprovado e o token permanente |
-
-- **Um e-mail remetente e um número só podem pertencer a uma escola.** O
-  sistema recusa (409) o que já é de outra.
-- **A chave fica cifrada** no banco (AES-256-GCM, com uma chave derivada da
-  `BIOMETRIA_CHAVE`) e nunca volta para a tela: aparece só o final dela.
-- **Ao salvar, o provedor confere** sem mandar mensagem: a Brevo diz se o
-  remetente está ativo na conta, o Resend se o domínio está verificado, a
-  Meta se o ID é daquele número. Recusou: nada é gravado e a tela explica.
-  Não deu para conferir (provedor fora do ar, chave do Resend só de envio):
-  um remetente ou número novo também não é gravado (ficaria reservado sem
-  prova de que é da escola); o que a escola já tem pode ser salvo de novo.
-  Depois, **Enviar teste** manda uma mensagem para o e-mail ou celular de
-  quem está configurando.
-- **Sem canal próprio**, vale o do sistema (seções 2 e 3); sem ele, a
-  mensagem fica pendente (no WhatsApp, com o link `wa.me`). A tela mostra
-  qual caminho a escola está usando, e cada notificação guarda por onde saiu
-  (`remetente_envio`).
-- E-mails **da conta** (confirmar o e-mail, senha nova, aprovação) continuam
-  saindo pelo remetente do sistema: são do BioFrequência, não da escola.
+Os canais próprios das escolas (migração 015) foram aposentados: os
+endpoints `escola/salvarCanal.php`, `testarCanal.php` e `removerCanal.php`
+não existem mais, e as credenciais gravadas ficam no banco sem uso.
 
 Por que não SMTP (ex.: Gmail com senha de app)? O plano gratuito do Render
 bloqueia as portas de SMTP (25, 465 e 587); só APIs por HTTPS funcionam.
 
 ### 0.1 Envio automático e o plano da escola
 
-Com `COBRANCA_ATIVA` desligada (o padrão), nada desta seção vale: todas as
-escolas enviam como descrito acima.
+Com `COBRANCA_ATIVA` desligada (o padrão), todas as escolas têm envio
+automático.
 
 Com ela ligada, quem decide é `helpers/plano.php` (migração 019), num lugar
 só: `entregarMensagem` (`helpers/avisos.php`) pergunta se a escola tem envio
@@ -64,16 +54,16 @@ automático antes de chamar qualquer provedor.
 
 | Plano efetivo da escola | O que acontece |
 | --- | --- |
-| **Pro** (pago, na carência de 7 dias ou cortesia) | Tudo automático: aviso a cada registro, aviso por limite, resumo às famílias, mensagens da coordenação e "Tentar de novo". |
-| **Básico** (ou Pro com a mensalidade vencida há mais de 7 dias) | Nada sai sozinho. WhatsApp: link `wa.me`. E-mail: pendente, com o link `mailto:`. O resumo às famílias não é gerado (a escola é contada em `escolas_sem_plano`). |
+| **Pro** (pago, na carência de 7 dias ou cortesia) | Tudo automático pelos canais do BioFrequência: aviso a cada registro, aviso por limite e resumo às famílias. |
+| **Básico** (ou Pro com a mensalidade vencida há mais de 7 dias) | Os avisos automáticos ficam **pendentes** em Notificações; alguém da equipe clica em **Enviar** (`notificacao/reenviar.php`) e eles saem pelos mesmos canais, com "Enviado por <usuário> em <data/hora>" (`envio_manual_por`, `envio_manual_em`). O resumo às famílias não é gerado (a escola é contada em `escolas_sem_plano`). |
+
+Em qualquer plano, a mensagem que a equipe escreve em **Enviar mensagem** é
+um envio manual e sai na hora pelos canais do BioFrequência.
 
 As telas recebem o motivo para mostrar à coordenação:
 `envio_automatico: false` e `motivo_envio_manual: { codigo, texto }` em
 `escola/canais.php`, `notificacao/contatos.php` e `notificacao/modelos.php`
 (ex.: `plano_basico` / "Plano Básico: envio manual." ou `pagamento_em_atraso`).
-Cada notificação pendente traz o `link` pronto em
-`notificacao/listarNotificacoes.php`, `notificacao/enviar.php` e
-`notificacao/reenviar.php`.
 
 ## 1. Eventos que disparam mensagem
 
@@ -230,6 +220,12 @@ code):
    | `WHATSAPP_TOKEN` | o token permanente do passo 4 |
    | `WHATSAPP_TEMPLATE` | o nome do modelo aprovado (ex.: `aviso_escola`) |
    | `WHATSAPP_TEMPLATE_IDIOMA` | opcional; o padrão é `pt_BR` |
+   | `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | um texto aleatório, o mesmo informado no painel da Meta ao cadastrar o webhook |
+   | `WHATSAPP_APP_SECRET` | a chave secreta do app (Configurações do app › Básico) |
+
+7. Na Meta, em WhatsApp › Configuração, cadastre o webhook
+   `https://<api>/notificacao/whatsappWebhook.php` com o token de
+   verificação acima e assine o campo `messages`. É ele que recebe o SAIR.
 
    Um BSP com a mesma API usa o endereço e o token dele, nas mesmas
    variáveis.
@@ -261,13 +257,11 @@ contratar.
 ## 5. O que ainda não existe (próximas etapas)
 
 - **Confirmação de entrega e leitura.** A Meta e o Resend avisam por
-  *webhook* quando a mensagem foi entregue, lida ou devolvida. Para usar
-  isso, falta:
+  *webhook* quando a mensagem foi entregue, lida ou devolvida. O webhook da
+  Meta já existe, mas só trata o SAIR. Para usar a entrega, falta:
   - guardar o identificador que o provedor devolve em cada envio (coluna
     nova, numa migração);
-  - criar os endpoints de webhook, com conferência da assinatura
-    (`X-Hub-Signature-256` da Meta, Svix do Resend);
-  - cadastrar esses endereços nos painéis dos provedores.
+  - tratar os status no webhook da Meta e criar o do Resend (Svix).
 
   Hoje, "enviada" quer dizer que o provedor aceitou.
 - **Nova tentativa automática.** Uma mensagem com erro volta a ser enviada

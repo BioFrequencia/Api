@@ -58,14 +58,14 @@ function problemaNoEnderecoDoWhatsapp(string $url): ?string {
  *
  * @return list<array{canal: string, nivel: string, texto: string}>
  */
+const DOMINIOS_DE_EMAIL_GRATUITO = [
+    'gmail.com', 'googlemail.com', 'hotmail.com', 'outlook.com', 'live.com', 'msn.com',
+    'yahoo.com', 'yahoo.com.br', 'icloud.com', 'bol.com.br', 'uol.com.br', 'terra.com.br',
+];
+
 function avisosDaConfiguracaoDeEnvio(array $ambiente): array {
     $tem = fn(string $nome) => trim((string) ($ambiente[$nome] ?? '')) !== '';
     $avisos = [];
-
-    if ($tem('PROVEDORES_FALSOS_URL')) {
-        $avisos[] = ['canal' => 'email', 'nivel' => 'erro',
-            'texto' => 'PROVEDORES_FALSOS_URL está definida: os canais próprios das escolas vão para o servidor falso dos testes, não para a Brevo, o Resend ou a Meta. Tire essa variável do Render.'];
-    }
 
     $emailHttp = $tem('EMAIL_API_URL') && $tem('EMAIL_API_TOKEN') && $tem('EMAIL_REMETENTE');
     if (!$emailHttp && !$tem('SMTP_REMETENTE')) {
@@ -96,12 +96,16 @@ function avisosDaConfiguracaoDeEnvio(array $ambiente): array {
             $avisos[] = ['canal' => 'email', 'nivel' => 'info',
                 'texto' => "E-mail pela Brevo: o remetente ($dominio) precisa estar verificado na Brevo, em Senders, Domains & Dedicated IPs > Senders. Sem isso, a Brevo recusa o envio."];
         }
+        if ($provedor === 'brevo' && in_array($dominio, DOMINIOS_DE_EMAIL_GRATUITO, true)) {
+            $avisos[] = ['canal' => 'email', 'nivel' => 'aviso',
+                'texto' => "O remetente é um e-mail gratuito ($dominio): a Brevo troca o endereço por um @brevosend.com e o e-mail chega com cara de spam. Autentique um domínio próprio na Brevo e use-o em EMAIL_REMETENTE e EMAIL_AVISOS_REMETENTE."];
+        }
     }
 
     $whatsapp = $tem('WHATSAPP_API_URL') && $tem('WHATSAPP_TOKEN');
     if (!$whatsapp) {
         $avisos[] = ['canal' => 'whatsapp', 'nivel' => 'info',
-            'texto' => 'WhatsApp sem envio automático: as mensagens ficam em Notificações com o link pronto para a coordenação enviar pelo WhatsApp da escola.'];
+            'texto' => 'WhatsApp do BioFrequência não configurado: as escolas veem que o canal ainda não está disponível e os avisos por WhatsApp ficam pendentes em Notificações.'];
     } else {
         $problema = problemaNoEnderecoDoWhatsapp((string) $ambiente['WHATSAPP_API_URL']);
         if ($problema !== null) {
@@ -109,7 +113,11 @@ function avisosDaConfiguracaoDeEnvio(array $ambiente): array {
         }
         if (!$tem('WHATSAPP_TEMPLATE')) {
             $avisos[] = ['canal' => 'whatsapp', 'nivel' => 'aviso',
-                'texto' => 'WhatsApp sem modelo aprovado (WHATSAPP_TEMPLATE): a Meta aceita o pedido mas só entrega texto livre a quem falou com o número da escola nas últimas 24 horas.'];
+                'texto' => 'WhatsApp sem modelo aprovado (WHATSAPP_TEMPLATE): a Meta aceita o pedido mas só entrega texto livre a quem falou com o número do BioFrequência nas últimas 24 horas.'];
+        }
+        if (!$tem('WHATSAPP_WEBHOOK_VERIFY_TOKEN') || !$tem('WHATSAPP_APP_SECRET')) {
+            $avisos[] = ['canal' => 'whatsapp', 'nivel' => 'aviso',
+                'texto' => 'Webhook do WhatsApp sem WHATSAPP_WEBHOOK_VERIFY_TOKEN e WHATSAPP_APP_SECRET: quem responder SAIR não é descadastrado sozinho.'];
         }
     }
     return $avisos;

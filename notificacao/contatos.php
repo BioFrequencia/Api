@@ -46,14 +46,14 @@ foreach ($aluno['responsaveis'] as $id => $responsavel) {
         'sugeridos' => canaisDoResponsavel($responsavel),
     ];
 }
-// O canal próprio da escola ou, sem ele, o do sistema - se o plano liberar.
+// Os canais do BioFrequência (em qualquer plano) e se os avisos saem sozinhos (Pro).
 $envio = envioDaEscola($conexao, $idEscola);
 enviarSucesso(
     $responsaveis === [] ? "Este aluno ainda não tem responsável cadastrado." : "Contatos carregados.",
     [
         'aluno' => ['id_aluno' => $aluno['id'], 'nome' => $aluno['nome'], 'turma' => $aluno['turma']],
         'responsaveis' => $responsaveis,
-        'provedores' => provedoresConfigurados($envio),
+        'provedores' => provedoresConfigurados(),
         // Plano Básico (cobrança ligada): sem envio automático, e o porquê.
         'envio_automatico' => $envio['envio_automatico'],
         'motivo_envio_manual' => $envio['motivo_envio_manual'],

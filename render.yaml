@@ -56,8 +56,9 @@ services:
       # Ela aprova as contas novas das escolas que ainda não usam o sistema.
       - key: ADMIN_EMAILS
         sync: false
-      # WhatsApp: opcional - sem ele os avisos aos responsáveis ficam na
-      # fila de Notificações, com o link do WhatsApp pronto.
+      # O número de WhatsApp do BioFrequência (todas as escolas). Sem ele,
+      # os avisos por WhatsApp ficam pendentes em Notificações e a escola
+      # vê que o canal ainda não está disponível.
       - key: WHATSAPP_API_URL
         sync: false
       - key: WHATSAPP_TOKEN
@@ -67,6 +68,12 @@ services:
       # Idioma do modelo aprovado (padrão pt_BR). Passo a passo de todos os
       # provedores: docs/ENVIO-AUTOMATICO.md.
       - key: WHATSAPP_TEMPLATE_IDIOMA
+        sync: false
+      # Webhook da Meta (notificacao/whatsappWebhook.php): o "SAIR" dos
+      # responsáveis. Sem os dois, o webhook responde 503.
+      - key: WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
         sync: false
       # E-mail (Resend ou Brevo): leva o link de confirmação de
       # quem se cadastra e os avisos por e-mail. Sem ele, a equipe do
@@ -79,6 +86,14 @@ services:
       - key: EMAIL_API_TOKEN
         sync: false
       - key: EMAIL_REMETENTE
+        sync: false
+      # O e-mail dos avisos às famílias, separado do de sistema. Vazios,
+      # valem os EMAIL_* acima.
+      - key: EMAIL_AVISOS_API_URL
+        sync: false
+      - key: EMAIL_AVISOS_API_TOKEN
+        sync: false
+      - key: EMAIL_AVISOS_REMETENTE
         sync: false
       - key: SMTP_REMETENTE
         sync: false

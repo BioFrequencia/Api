@@ -12,13 +12,14 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *
  *   { id_aluno, mensagem, destinos: [{id_responsavel, canal}], chave }
  *   -> { resultados: [{id_notificacao, id_responsavel, nome, canal, contato,
- *                      status: "enviada"|"pendente"|"erro", repetido, link}],
+ *                      status: "enviada"|"pendente"|"erro", erro, repetido}],
  *        resumo: {enviadas, pendentes, erros, repetidas} }
  *
  * "chave": gerada pela tela a cada mensagem nova. O mesmo pedido de novo
  * (clique duplo, conexão que caiu) não manda outra vez - devolve o que já
  * foi feito (helpers/mensagemManual.php). Fica no histórico com quem
- * enviou, a data, o horário e a situação.
+ * enviou, a data, o horário e a situação. Sai pelo número e pelo e-mail do
+ * BioFrequência em qualquer plano: quem clica "Enviar" é a equipe.
  */
 $idCoordenacao = autenticar();
 $idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
@@ -49,7 +50,7 @@ try {
 if ($aluno === null) {
     enviarErro("Aluno não encontrado nesta escola.", 404);
 }
-$montado = montarEnvios($aluno, $aluno['responsaveis'], $destinos, $texto, $escola, hojeNaEscola(), provedoresConfigurados($escola));
+$montado = montarEnvios($aluno, $aluno['responsaveis'], $destinos, $texto, $escola, hojeNaEscola(), provedoresConfigurados());
 if ($montado['erros'] !== []) {
     enviarErro(implode(' ', $montado['erros']), 422, null, ['erros' => $montado['erros']]);
 }

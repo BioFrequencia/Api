@@ -152,8 +152,9 @@ App (celular)     --HTTPS + HMAC-------->  API (Render)
    limite, os responsáveis recebem o aviso pelo canal preferido de cada
    um (WhatsApp, e-mail ou os dois) - logo depois do registro e de novo
    ao abrir os alertas, no máximo um a cada 7 dias por aluno e tipo
-   (`tb_aviso_limite`, trava tomada antes do envio). Sem provedor, a
-   mensagem fica em Notificações com o link `wa.me`. O aviso a cada
+   (`tb_aviso_limite`, trava tomada antes do envio). Tudo sai pelo
+   número e pelo e-mail do BioFrequência (`docs/ENVIO-AUTOMATICO.md`); sem
+   o canal configurado, a mensagem fica pendente em Notificações. O aviso a cada
    registro existe, desligado por padrão. Limite, mínimo, janela,
    intervalo, tolerância e as opções ficam em `tb_configuracao_escola`
    (Escola > Avisos, só a gestão).
@@ -263,7 +264,7 @@ calendário da escola.
 | Render | `ADMIN_EMAILS` | E-mails da equipe do sistema (área `/admin`; aprova as contas novas e recebe os contatos do site) |
 | Render | `CONFIAR_PROXY` | `1` (render.yaml): o IP do formulário de contato vem do `X-Forwarded-For` do balanceador |
 | Render | `EMAIL_API_URL`, `EMAIL_API_TOKEN`, `EMAIL_REMETENTE` | E-mail (formato do Resend): confirmação de cadastro, aprovações e avisos aos responsáveis |
-| Render | `WHATSAPP_API_URL`, `WHATSAPP_TOKEN`, `SMTP_REMETENTE` | Opcionais: WhatsApp dos avisos e e-mail por `mail()` |
+| Render | `WHATSAPP_API_URL`, `WHATSAPP_TOKEN`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `EMAIL_AVISOS_*`, `SMTP_REMETENTE` | Opcionais: o número e o e-mail de avisos do BioFrequência, o webhook do SAIR e e-mail por `mail()` |
 | Vercel (site) | `NEXT_PUBLIC_API_URL` | URL pública da API. Sem ela, o login mostra erro de configuração (nunca usa localhost) |
 | Vercel | `NEXT_PUBLIC_APK_URL` | Opcional: link do APK na página de downloads |
 | GitHub (App) | variável `API_URL` | Endereço embutido no APK do CI (padrão: `https://biofrequencia-api.onrender.com/`) |

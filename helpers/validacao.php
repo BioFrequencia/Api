@@ -18,6 +18,25 @@ function nomeDeAlunoPadronizado(string $nome): string {
     return mb_strtoupper(trim(preg_replace('/\s+/u', ' ', $nome) ?? $nome), 'UTF-8');
 }
 
+const PARTICULAS_DE_NOME = ['da', 'das', 'de', 'di', 'do', 'dos', 'du', 'e'];
+
+/**
+ * Nome guardado em maiúsculas para ler numa mensagem: "JOÃO DA SILVA E
+ * SOUZA" -> "João da Silva e Souza" (da, de, do, dos, das e "e" em
+ * minúsculas, menos no começo). O hífen também abre palavra.
+ */
+function nomeParaExibicao(string $nome): string {
+    $nome = mb_convert_case(trim(preg_replace('/\s+/u', ' ', $nome) ?? $nome), MB_CASE_TITLE, 'UTF-8');
+    $palavras = explode(' ', $nome);
+    foreach ($palavras as $i => $palavra) {
+        $minuscula = mb_strtolower($palavra, 'UTF-8');
+        if ($i > 0 && in_array($minuscula, PARTICULAS_DE_NOME, true)) {
+            $palavras[$i] = $minuscula;
+        }
+    }
+    return implode(' ', $palavras);
+}
+
 function emailValido(?string $email): bool {
     if (!campoPreenchido($email)) return false;
     return filter_var(trim($email), FILTER_VALIDATE_EMAIL) !== false;

@@ -3,9 +3,9 @@
  * Planos da escola (migração 019). O plano é da ESCOLA, nunca da conta.
  *
  *   Básico (R$ 300/mês ou R$ 3.000/ano)  o sistema completo pelo site e pelo
- *        tablet; os avisos aos responsáveis saem pela própria escola (link
- *        wa.me no WhatsApp e mailto: no e-mail), com um clique. Até 5 contas
- *        ativas na equipe.
+ *        tablet; os avisos aos responsáveis esperam em Notificações e saem
+ *        pelo WhatsApp e pelo e-mail do BioFrequência quando a equipe clica
+ *        em "Enviar". Até 5 contas ativas na equipe.
  *   Pro    (R$ 450/mês ou R$ 4.500/ano)  tudo do Básico + envio AUTOMÁTICO
  *        por e-mail e WhatsApp (cada registro, alertas, resumo semanal ou
  *        mensal), o software desktop para Windows, o Assistente com IA para
@@ -33,7 +33,7 @@ const PLANOS = [
         'preco_mensal' => 300.00,
         'preco_anual' => 3000.00,
         'limite_contas' => 5,
-        'descricao' => 'Tudo do BioFrequência pelo site e pelo tablet. Os avisos aos responsáveis ficam prontos em Notificações, e a escola manda pelo WhatsApp ou pelo e-mail dela com um clique.',
+        'descricao' => 'Tudo do BioFrequência pelo site e pelo tablet. Os avisos aos responsáveis ficam prontos em Notificações e saem pelo WhatsApp e pelo e-mail do BioFrequência quando a equipe clica em Enviar.',
         'textos' => [
             'Sistema completo pelo site e pelo tablet',
             'Avisos às famílias enviados pela equipe com um clique',

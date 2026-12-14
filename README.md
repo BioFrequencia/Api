@@ -286,11 +286,25 @@ WhatsApp ou e-mail:
 3. `notificacao/previa.php`: a mensagem exatamente como vai sair para cada
    responsável e canal, sem gravar nem enviar nada.
 4. `notificacao/enviar.php` (`id_aluno`, `mensagem`, `destinos`, `chave`):
-   grava e entrega. Devolve, para cada destino, `enviada`, `pendente` (sem
-   provedor: o WhatsApp vem com o link `wa.me` para a coordenação mandar
-   do próprio WhatsApp, e o e-mail fica na fila) ou `erro`.
-5. `notificacao/reenviar.php` (`id_notificacao`): "tentar de novo" uma
-   mensagem com erro.
+   grava e entrega pelo WhatsApp e pelo e-mail do BioFrequência. Devolve,
+   para cada destino, `enviada`, `pendente` (canal ainda não configurado
+   no servidor: a mensagem espera em Notificações) ou `erro`.
+5. `notificacao/reenviar.php` (`id_notificacao`): "Enviar" um aviso
+   pendente (no Básico, os avisos automáticos esperam esse clique) ou
+   "Tentar de novo" um com erro. Grava quem enviou e quando
+   (`envio_manual_por`, `envio_manual_em`, migração 026).
+
+**Canais compartilhados.** Todas as escolas usam o mesmo número de WhatsApp
+e o mesmo e-mail de avisos do BioFrequência; a equipe da escola não acessa
+nenhum deles. O e-mail sai como "<Escola> via BioFrequência", com assunto
+"Aviso da <Escola>: <Aluno>", HTML e texto, e responder-para no e-mail de
+contato da escola. O WhatsApp orienta a família a falar direto com a escola
+e a responder SAIR para não receber mais: `notificacao/whatsappWebhook.php`
+(público, assinatura `X-Hub-Signature-256` conferida com
+`WHATSAPP_APP_SECRET`) grava só o hash do número em
+`tb_descadastro_whatsapp`, e o próximo envio para ele vira `erro` com o
+motivo. Os canais próprios das escolas (migração 015) foram aposentados: os
+dados antigos ficam no banco, sem uso.
 
 O histórico (`notificacao/listarNotificacoes.php`) mostra os avisos
 automáticos e as mensagens da coordenação, com quem enviou, quando e a
@@ -407,9 +421,11 @@ a variável para simular redes diferentes.
 | `BIOMETRIA_CHAVE` | para a biometria | Chave que cifra os vetores faciais e as digitais no banco: 64 caracteres hexadecimais (ou o base64 do `generateValue` do Render). Sem ela, os endpoints de biometria respondem 503. **Não troque depois de cadastrar alunos**: a biometria gravada com a chave antiga deixa de abrir e precisa ser refeita. |
 | `PORT` | não | Porta do Apache no container (padrão 8080). O Render define sozinho. |
 | `ADMIN_EMAILS` | não | E-mails da equipe do sistema (tela `/admin` do site: escolas, contas, chamados de suporte), separados por vírgula. É ela quem aprova as contas novas de escolas que ainda não usam o sistema. Sem ela, ninguém vê a área de administração. |
-| `WHATSAPP_API_URL`, `WHATSAPP_TOKEN` | não | Provedor de WhatsApp dos avisos aos responsáveis (formato da Meta Cloud API). Sem eles, a fila de Notificações guarda um link `wa.me` pronto para a coordenação clicar. |
+| `WHATSAPP_API_URL`, `WHATSAPP_TOKEN` | não | O número de WhatsApp do BioFrequência, que manda os avisos de todas as escolas (formato da Meta Cloud API). Sem eles, os avisos por WhatsApp ficam pendentes em Notificações e a escola vê que o canal ainda não está disponível. |
 | `WHATSAPP_TEMPLATE`, `WHATSAPP_TEMPLATE_IDIOMA` | não | Modelo aprovado pela Meta, com uma variável (`{{1}}`) que recebe a mensagem, e o idioma (padrão `pt_BR`). Fora da janela de 24 h a Meta só entrega modelos. |
-| `EMAIL_API_URL`, `EMAIL_API_TOKEN`, `EMAIL_REMETENTE` | para o cadastro | E-mail por HTTP, no formato da API do Resend (`{from, to[], subject, text, html}` com token Bearer): o link de confirmação de quem se cadastra, os avisos de aprovação e os avisos por e-mail aos responsáveis. O Render não tem servidor de e-mail, então `mail()` não entrega nada lá. Sem provedor, a equipe do sistema confirma o e-mail das contas novas à mão em `/admin`. |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET` | com o WhatsApp | Webhook da Meta em `notificacao/whatsappWebhook.php`: o token de verificação informado no painel da Meta e o segredo do app que assina cada aviso. Sem os dois, o webhook responde 503 e o SAIR não é registrado. |
+| `EMAIL_AVISOS_API_URL`, `EMAIL_AVISOS_API_TOKEN`, `EMAIL_AVISOS_REMETENTE` | não | A conta de e-mail dos avisos às famílias, separada da de sistema. Cada uma vazia usa a `EMAIL_*` correspondente. |
+| `EMAIL_API_URL`, `EMAIL_API_TOKEN`, `EMAIL_REMETENTE` | para o cadastro | E-mail por HTTP, no formato da API do Resend (`{from, to[], subject, text, html}` com token Bearer): o link de confirmação de quem se cadastra, os avisos de aprovação e (sem as `EMAIL_AVISOS_*`) os avisos por e-mail aos responsáveis. O Render não tem servidor de e-mail, então `mail()` não entrega nada lá. Sem provedor, a equipe do sistema confirma o e-mail das contas novas à mão em `/admin`. |
 | `SMTP_REMETENTE` | não | Alternativa ao e-mail por HTTP: remetente para o `mail()` do PHP, num servidor com sendmail. |
 | `CONFIAR_PROXY` | no Render | `1` quando a API fica atrás de um proxy (o balanceador do Render): o formulário de contato do site lê o IP do último endereço do `X-Forwarded-For` (o que o balanceador acrescentou), para o limite por rede. Sem ela vale o `REMOTE_ADDR`. Nunca ligue num servidor exposto direto: qualquer um forja o cabeçalho. |
 | `COBRANCA_ATIVA` | não | `1` liga os planos por escola (Básico R$ 300/mês ou R$ 3.000/ano, até 5 contas; Pro R$ 450/mês ou R$ 4.500/ano, até 15 contas e o software desktop) e a cobrança pelo Asaas. **Desligada (padrão), tudo funciona como antes**: todas as escolas têm envio automático e nada é cobrado. **Ligada, a escola sem plano pago, cortesia ou teste fica bloqueada** (403 `assinatura_necessaria` em tudo, menos entrar, conta, plano e suporte): antes de ligar, dê cortesia ou crie a assinatura das escolas que já usam o sistema. Ver `docs/COBRANCA.md`. |
@@ -426,12 +442,10 @@ a variável para simular redes diferentes.
 | `IA_LIMITE_DIARIO` | não | Perguntas ao assistente por escola por dia (padrão 15). |
 | `IA_LIMITE_DIARIO_TOTAL` | não | Perguntas ao assistente por dia somando todas as escolas (padrão 40), para não passar da cota gratuita do Workers AI. |
 | `IA_API_URL` | **só nos testes** | Aponta o assistente para o Workers AI falso de `tests/mock_provedores.php`. |
-| `PROVEDORES_FALSOS_URL` | **só nos testes** | Manda as chamadas dos canais próprios das escolas (Brevo, Resend, Meta) para o servidor falso `tests/mock_provedores.php`. Nunca defina em produção: o diagnóstico do envio acusa como erro. |
 
-Cada escola também pode ter o **próprio e-mail e WhatsApp** (migração 015),
-cadastrados na tela Escola › Envio automático (`escola/canais.php`,
-`salvarCanal.php`, `testarCanal.php`, `removerCanal.php`). Ver
-`docs/ENVIO-AUTOMATICO.md`, seção 0.
+A tela Escola › Envio de avisos (`escola/canais.php`) mostra, por canal, se
+o envio do BioFrequência está disponível e se é automático (Pro) ou manual
+(Básico), e o e-mail para respostas da escola. Ver `docs/ENVIO-AUTOMATICO.md`.
 
 ## Docker
 
