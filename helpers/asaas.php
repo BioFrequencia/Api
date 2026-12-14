@@ -142,6 +142,21 @@ function corpoDaTrocaDePlanoAsaas(string $plano, string $ciclo = 'mensal'): arra
     ];
 }
 
+/**
+ * O corpo do PUT /subscriptions/{id} na troca entre mensal e anual: o ciclo
+ * e o valor do plano no ciclo novo. updatePendingPayments: a próxima
+ * cobrança (a já gerada e ainda não paga) vem no valor novo; o que já foi
+ * pago não muda e não há cobrança proporcional. SEM split. Função pura.
+ */
+function corpoDaTrocaDeCicloAsaas(string $plano, string $ciclo): array {
+    return [
+        'cycle' => CICLOS[$ciclo]['asaas'],
+        'value' => precoDoPlano($plano, $ciclo),
+        'description' => descricaoDaMensalidade($plano, $ciclo),
+        'updatePendingPayments' => true,
+    ];
+}
+
 function referenciaDaEscola(int $idEscola): string {
     return "escola:$idEscola";
 }

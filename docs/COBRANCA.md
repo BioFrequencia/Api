@@ -62,7 +62,7 @@ bloqueado. Continuam abertos para a escola bloqueada só:
 - `conta/perfil.php`, `atualizarPerfil.php`, `alterarSenha.php`, `sair.php`,
   `renovarSessao.php`, `sessoes.php`, `encerrarSessao.php`,
   `preferencias.php`, `salvarPreferencias.php`;
-- `assinatura/situacao.php`, `assinar.php`, `trocarPlano.php`, `cancelar.php`;
+- `assinatura/situacao.php`, `assinar.php`, `trocarPlano.php`, `trocarCiclo.php`, `cancelar.php`;
 - `suporte/abrirChamado.php`, `listarChamados.php`;
 - `admin/*` (só a equipe do sistema).
 
@@ -103,8 +103,13 @@ liberado se nada for pago; null sem data), `em_teste`, `teste_ate` (o
 - **Troca de plano** (mantém o ciclo; o PUT nunca leva `split`): para o Pro,
   vale quando a cobrança com o valor novo for paga; para o Básico, o Pro
   continua até o fim do período já pago. Na **anual**, as duas direções
-  ficam pendentes até a renovação (`plano_pendente`). Mudar entre mensal e
-  anual é cancelar e assinar de novo (409 `troca_de_ciclo`).
+  ficam pendentes até a renovação (`plano_pendente`). `trocarPlano.php`
+  recusa outro ciclo (409 `troca_de_ciclo`).
+- **Troca entre mensal e anual** (`assinatura/trocarCiclo.php`, `{ ciclo }`):
+  `PUT /subscriptions/{id}` com `cycle`, `value` (o plano no ciclo novo) e
+  `updatePendingPayments`, sem `split`. Vale a partir da próxima cobrança,
+  sem cobrança proporcional; o período já pago não muda. Recusada com a
+  cobrança em atraso (409 `pagamento_em_atraso`).
 - **Limite de contas:** aprovar ou reativar uma conta além do limite do
   plano efetivo dá 409 `limite_de_contas` (`dados.limite`, `dados.em_uso`).
   Nenhuma conta é desativada ao voltar para o Básico: só não entram novas.

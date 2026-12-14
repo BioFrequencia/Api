@@ -326,7 +326,11 @@ function mensagemDoAcesso(array $acesso, bool $gestao): ?string {
     return null;
 }
 
-/** Os planos para a tela: nome, preços, textos e o que liberam. preco/preco_texto: o mensal. Função pura. */
+/**
+ * Os planos para a tela: nome, preços, textos e o que liberam. preco/preco_texto: o mensal.
+ * preco_anual_cheio: 12 mensalidades (o preço riscado); economia_anual: quanto o anual poupa;
+ * preco_anual_por_mes: o anual dividido por 12. A tela não guarda preço nenhum. Função pura.
+ */
 function planosParaTela(): array {
     $planos = [];
     foreach (PLANOS as $chave => $plano) {
@@ -338,6 +342,9 @@ function planosParaTela(): array {
             'preco_mensal' => $plano['preco_mensal'],
             'preco_anual' => $plano['preco_anual'],
             'preco_anual_texto' => precoBr($plano['preco_anual']) . CICLOS['anual']['sufixo'],
+            'preco_anual_cheio' => round($plano['preco_mensal'] * 12, 2),
+            'economia_anual' => round(max(0, $plano['preco_mensal'] * 12 - $plano['preco_anual']), 2),
+            'preco_anual_por_mes' => round($plano['preco_anual'] / 12, 2),
             'limite_contas' => $plano['limite_contas'],
             'descricao' => $plano['descricao'],
             'textos' => $plano['textos'],

@@ -1595,6 +1595,10 @@ afirmar('planos para a tela: os dois, com os preços mensal e anual, os textos, 
     && in_array('Assistente com IA para relatórios', $planosTela['pro']['textos'], true) && $planosTela['pro']['recursos']['software_desktop'] === true
     && $planosTela['pro']['recursos']['assistente_ia'] === true && $planosTela['basico']['recursos']['assistente_ia'] === false
     && !in_array('Assistente com IA (em breve)', $planosTela['pro']['textos'], true));
+afirmar('planos para a tela: preço anual cheio (12 mensalidades), economia e o anual por mês, calculados',
+    $planosTela['basico']['preco_anual_cheio'] === 3600.0 && $planosTela['basico']['economia_anual'] === 600.0
+    && $planosTela['basico']['preco_anual_por_mes'] === 250.0 && $planosTela['pro']['preco_anual_cheio'] === 5400.0
+    && $planosTela['pro']['economia_anual'] === 900.0 && $planosTela['pro']['preco_anual_por_mes'] === 375.0);
 
 $hojePlano = '2027-03-10';
 $direitos = fn(?array $a, bool $cobranca = true) => direitosDaEscola($a, $cobranca, $hojePlano);
@@ -1929,6 +1933,10 @@ foreach (['ASAAS_SEM_SPLIT', 'ASAAS_CARTEIRA_SOCIO', 'ASAAS_API_URL', 'ASAAS_API
 $corpoAnual = corpoDaAssinaturaAsaas('cus_1', 'basico', '2027-03-13', 7, 'carteira-do-socio', 50.0, 'https://site.test/', 'anual');
 afirmar('Asaas: assinatura anual: YEARLY, o preço anual e o mesmo split do sócio', $corpoAnual['cycle'] === 'YEARLY' && $corpoAnual['value'] === 3000.0
     && $corpoAnual['split'] === $corpoAssinatura['split'] && str_contains($corpoAnual['description'], 'anuidade'));
+$corpoCiclo = corpoDaTrocaDeCicloAsaas('basico', 'anual');
+afirmar('Asaas: troca para o anual manda YEARLY, o preço anual e updatePendingPayments, sem split', $corpoCiclo['cycle'] === 'YEARLY'
+    && $corpoCiclo['value'] === 3000.0 && $corpoCiclo['updatePendingPayments'] === true && !array_key_exists('split', $corpoCiclo)
+    && corpoDaTrocaDeCicloAsaas('pro', 'mensal')['cycle'] === 'MONTHLY' && corpoDaTrocaDeCicloAsaas('pro', 'mensal')['value'] === 450.0);
 afirmar('Asaas: troca de plano na anual manda o preço anual, sem split', corpoDaTrocaDePlanoAsaas('pro', 'anual')['value'] === 4500.0
     && !array_key_exists('split', corpoDaTrocaDePlanoAsaas('pro', 'anual')));
 $corpoTroca = corpoDaTrocaDePlanoAsaas('basico');

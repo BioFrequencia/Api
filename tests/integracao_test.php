@@ -3535,6 +3535,27 @@ verificar('voltar ao Pro antes do fim do período: desfaz a troca', $r['status']
 verificar('trocar de plano com a cobrança desligada: 409 cobranca_desligada',
     (post('assinatura/trocarPlano.php', ['plano' => 'basico'], $tPlano1)['json']['dados']['codigo'] ?? '') === 'cobranca_desligada');
 
+secao('Planos e cobrança: troca entre mensal e anual');
+verificar('coordenação não troca o ciclo: 403', $noCobranca('assinatura/trocarCiclo.php', ['ciclo' => 'anual'], $tPlanoComum1)['status'] === 403);
+verificar('ciclo inválido: 422', $noCobranca('assinatura/trocarCiclo.php', ['ciclo' => 'semanal'], $tPlano1)['status'] === 422);
+verificar('pedir o ciclo atual: 409 mesmo_ciclo',
+    ($noCobranca('assinatura/trocarCiclo.php', ['ciclo' => 'mensal'], $tPlano1)['json']['dados']['codigo'] ?? '') === 'mesmo_ciclo');
+$cicloNoBanco = fn() => sql('SELECT ciclo FROM tb_assinatura WHERE id_escola = 1')[0]['ciclo'] ?? null;
+$r = $noCobranca('assinatura/trocarCiclo.php', ['ciclo' => 'anual'], $tPlano1);
+$trocaCiclo = array_values(array_filter(pedidosAoAsaas(), fn($p) => $p['metodo'] === 'PUT' && $p['rota'] === "/subscriptions/$sub1"
+    && isset($p['corpo']['cycle'])));
+verificar('mensal -> anual: vale da próxima cobrança, sem proporcional; a tela já mostra o ciclo anual', $r['status'] === 200
+    && ($r['json']['dados']['ciclo'] ?? '') === 'anual' && $cicloNoBanco() === 'anual'
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'R$ 4.500,00/ano') && str_contains((string) ($r['json']['mensagem'] ?? ''), 'sem cobrança proporcional'), $r['texto']);
+verificar('Asaas: a troca de ciclo manda YEARLY, o preço anual do Pro e updatePendingPayments, SEM split', count($trocaCiclo) === 1
+    && ($trocaCiclo[0]['corpo']['cycle'] ?? '') === 'YEARLY' && (float) ($trocaCiclo[0]['corpo']['value'] ?? 0) === 4500.0
+    && ($trocaCiclo[0]['corpo']['updatePendingPayments'] ?? null) === true && !array_key_exists('split', $trocaCiclo[0]['corpo']), $trocaCiclo);
+$r = $noCobranca('assinatura/trocarCiclo.php', ['ciclo' => 'mensal'], $tPlano1);
+verificar('anual -> mensal: volta ao mensal do Pro', $r['status'] === 200 && ($r['json']['dados']['ciclo'] ?? '') === 'mensal'
+    && $cicloNoBanco() === 'mensal' && str_contains((string) ($r['json']['mensagem'] ?? ''), 'R$ 450,00/mês'), $r['texto']);
+verificar('trocar o ciclo com a cobrança desligada: 409 cobranca_desligada',
+    (post('assinatura/trocarCiclo.php', ['ciclo' => 'anual'], $tPlano1)['json']['dados']['codigo'] ?? '') === 'cobranca_desligada');
+
 secao('Planos e cobrança: escola no Básico (envio manual pelo BioFrequência)');
 $r = $noCobranca('assinatura/assinar.php', ['plano' => 'basico', 'cpf_cnpj' => '529.982.247-25', 'nome' => 'Diretora da Vizinha', 'email' => 'diretora@vizinha.test'], $tPlano2);
 $assinatura2 = $assinaturaDaEscola($escola2);

@@ -37,6 +37,7 @@ const ENDPOINTS_LIBERADOS_SEM_ASSINATURA = [
     'assinatura/situacao.php',
     'assinatura/assinar.php',
     'assinatura/trocarPlano.php',
+    'assinatura/trocarCiclo.php',
     'assinatura/cancelar.php',
     // Pedir ajuda.
     'suporte/abrirChamado.php',
