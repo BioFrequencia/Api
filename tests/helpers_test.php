@@ -47,6 +47,10 @@ require_once __DIR__ . '/../helpers/acesso.php';
 require_once __DIR__ . '/../helpers/familia.php';
 require_once __DIR__ . '/../helpers/assistenteIa.php';
 require_once __DIR__ . '/../helpers/registroOffline.php';
+require_once __DIR__ . '/../helpers/documentosLegais.php';
+require_once __DIR__ . '/../helpers/descadastroEmail.php';
+require_once __DIR__ . '/../helpers/consentimentoBiometria.php';
+require_once __DIR__ . '/../helpers/lgpd.php';
 
 $totalTestes = 0;
 $falhas = [];
@@ -1427,19 +1431,25 @@ $corpoModelo = corpoWhatsapp('5511999990001', "Linha 1\nLinha 2", 'aviso_escola'
 afirmar('WhatsApp: modelo e idioma, texto numa linha', $corpoModelo['type'] === 'template'
     && $corpoModelo['template']['name'] === 'aviso_escola' && $corpoModelo['template']['language']['code'] === 'pt_BR'
     && $corpoModelo['template']['components'][0]['parameters'][0]['text'] === 'Linha 1 Linha 2');
-afirmar('WhatsApp: o rodapé diz de quem é, que o número não lê respostas e como sair',
+afirmar('WhatsApp: o rodapé diz de quem é, que o número não lê respostas, a política e como sair',
     comRodapeDoWhatsapp("Aviso.\n", 'E.E. Teste') === "Aviso.\n\nEnviado por E.E. Teste via BioFrequência. Este número não recebe respostas: "
-    . 'para falar com a escola, use o contato dela. Para não receber mais mensagens por aqui, responda SAIR.');
+    . 'para falar com a escola (ou pedir a exclusão dos seus dados), use o contato dela. Privacidade: ' . urlDaPoliticaDePrivacidade()
+    . '. Para não receber mais mensagens por aqui, responda SAIR.');
 $emailAviso = emailDoAviso('E.E. <Teste>', "Primeiro parágrafo.\nLinha 2.\n\nSegundo & último.", true, '#0a7d33');
 afirmar('e-mail do aviso: texto com o rodapé "Enviado por <Escola> via BioFrequência"',
-    $emailAviso['texto'] === "Primeiro parágrafo.\nLinha 2.\n\nSegundo & último.\n\n--\nEnviado por E.E. <Teste> via BioFrequência.\nPara falar com a escola, é só responder este e-mail.");
+    str_starts_with($emailAviso['texto'], "Primeiro parágrafo.\nLinha 2.\n\nSegundo & último.\n\n--\nEnviado por E.E. <Teste> via BioFrequência.\nPara falar com a escola, é só responder este e-mail.\n\n"));
+afirmar('e-mail do aviso: o rodapé diz por que recebe, que a escola é a controladora, a política e como pedir exclusão',
+    str_contains($emailAviso['texto'], 'responsável por um(a) aluno(a) da E.E. <Teste>') && str_contains($emailAviso['texto'], 'A escola é a controladora')
+    && str_contains($emailAviso['texto'], 'Política de privacidade: ' . urlDaPoliticaDePrivacidade())
+    && str_contains($emailAviso['texto'], 'correção ou exclusão dos seus dados, fale com a escola'));
 afirmar('e-mail do aviso: HTML com o nome e a cor da escola no cabeçalho, parágrafos e tudo escapado',
     str_contains($emailAviso['html'], 'background:#0a7d33') && str_contains($emailAviso['html'], 'E.E. &lt;Teste&gt;</td>')
     && substr_count($emailAviso['html'], '<p style') === 2 && str_contains($emailAviso['html'], 'Primeiro parágrafo.<br>')
     && str_contains($emailAviso['html'], 'Segundo &amp; último.') && str_contains($emailAviso['html'], 'via BioFrequência.<br>'));
 afirmar('e-mail do aviso: cor inválida cai na padrão; sem e-mail para respostas, diz para usar o contato da escola',
     str_contains(emailDoAviso('E', 'Oi', false, 'red;x:1')['html'], 'background:' . COR_PADRAO_DO_EMAIL)
-    && str_ends_with(emailDoAviso('E', 'Oi', false)['texto'], 'use o contato dela.'));
+    && str_contains(emailDoAviso('E', 'Oi', false)['texto'], 'use o contato dela.')
+    && str_ends_with(emailDoAviso('E', 'Oi', false)['texto'], 'Para não receber mais estes e-mails, peça à escola.'));
 putenv('EMAIL_API_URL=https://api.brevo.com/v3/smtp/email');
 putenv('EMAIL_API_TOKEN=token-conta');
 putenv('EMAIL_REMETENTE=BioFrequência <conta@bio.test>');
@@ -1775,7 +1785,9 @@ afirmar('bloqueio: os únicos endpoints sem autenticar() são os públicos, o do
     'familia/avisos.php', 'familia/entrar.php', 'familia/filhos.php', 'familia/perfil.php', 'familia/registros.php',
     'familia/sair.php', 'familia/solicitarCodigo.php',
     'health.php', 'notificacao/resumoPeriodico.php', 'notificacao/whatsappWebhook.php',
-    'ocorrencia/enviarOcorrencia.php', 'pagamento/webhook.php', 'publico/contato.php', 'user/addCoord.php', 'user/marcarFalta.php',
+    'ocorrencia/enviarOcorrencia.php', 'pagamento/webhook.php', 'publico/contato.php',
+    // Descadastro dos e-mails: link assinado (helpers/descadastroEmail.php).
+    'publico/descadastrar.php', 'user/addCoord.php', 'user/marcarFalta.php',
     'user/selectCoord.php', 'user/verificarEmail.php',
 ]);
 afirmar('bloqueio: todo endpoint da lista aberta existe (sem erro de digitação)',
@@ -2237,6 +2249,108 @@ afirmar('conversa IA: 30 dias', IA_CONVERSA_DIAS === 30);
 afirmar('conversa IA: ver e apagar a própria conversa vale com a escola bloqueada',
     endpointLiberadoSemAssinatura('ia/conversa.php') && endpointLiberadoSemAssinatura('ia/limparConversa.php')
     && !endpointLiberadoSemAssinatura('ia/perguntar.php'));
+
+// ---------- LGPD: documentos legais e aceites ----------
+$hashTexto = hash('sha256', 'texto dos termos');
+$versaoTermos = DOCUMENTOS_LEGAIS['termos-de-uso']['versao'];
+[$aceiteOk] = lerAceite(['documento' => 'termos-de-uso', 'versao' => $versaoTermos, 'hash_sha256' => strtoupper($hashTexto)], 'coordenador');
+afirmar('aceite: documento, versão atual e hash do texto (guardado em minúsculas)', $aceiteOk === ['documento' => 'termos-de-uso', 'versao' => $versaoTermos, 'hash_sha256' => $hashTexto]);
+afirmar('aceite: versão antiga pede para recarregar (409)', lerAceite(['documento' => 'termos-de-uso', 'versao' => '2020-01', 'hash_sha256' => $hashTexto], 'gestor')[2] === 409);
+afirmar('aceite: hash inválido e documento desconhecido (422)', lerAceite(['documento' => 'termos-de-uso', 'versao' => $versaoTermos, 'hash_sha256' => 'abc'], 'gestor')[2] === 422
+    && lerAceite(['documento' => 'contrato', 'versao' => 'x', 'hash_sha256' => $hashTexto], 'gestor')[2] === 422 && lerAceite('x', 'gestor')[0] === null);
+afirmar('aceite: o acordo de tratamento de dados é só da gestão',
+    lerAceite(['documento' => 'acordo-tratamento-dados', 'versao' => DOCUMENTOS_LEGAIS['acordo-tratamento-dados']['versao'], 'hash_sha256' => $hashTexto], 'coordenador')[2] === 422
+    && lerAceite(['documento' => 'acordo-tratamento-dados', 'versao' => DOCUMENTOS_LEGAIS['acordo-tratamento-dados']['versao'], 'hash_sha256' => $hashTexto], 'gestor')[0] !== null);
+afirmar('aceites pendentes: coordenação tem 2 documentos, gestão 3', count(aceitesPendentes('coordenador', [])) === 2 && count(aceitesPendentes('gestor', [])) === 3);
+$pendentesVersaoNova = aceitesPendentes('coordenador', ['termos-de-uso' => ['2020-01' => true], 'politica-de-privacidade' => [DOCUMENTOS_LEGAIS['politica-de-privacidade']['versao'] => true]]);
+afirmar('aceites pendentes: versão nova pede novo aceite com o resumo; a atual já aceita sai da lista',
+    count($pendentesVersaoNova) === 1 && $pendentesVersaoNova[0]['documento'] === 'termos-de-uso' && $pendentesVersaoNova[0]['novo_aceite'] === true
+    && $pendentesVersaoNova[0]['resumo'] !== '');
+putenv('TERMOS_ATIVOS');
+$desligado = !termosAtivos();
+putenv('TERMOS_ATIVOS=1');
+afirmar('TERMOS_ATIVOS: desligado por padrão, "1" liga', $desligado && termosAtivos());
+putenv('TERMOS_ATIVOS');
+afirmar('aceitar e ver os aceites e os direitos dos titulares valem com a escola bloqueada',
+    endpointLiberadoSemAssinatura('conta/aceitar.php') && endpointLiberadoSemAssinatura('conta/aceites.php')
+    && endpointLiberadoSemAssinatura('lgpd/exportarAluno.php') && !endpointLiberadoSemAssinatura('lgpdx/a.php'));
+
+// ---------- LGPD: descadastro do e-mail ----------
+$tokenD = tokenDeDescadastro(7, ' Mae@Exemplo.test ', 'segredo-teste');
+afirmar('descadastro: o token traz a escola e só o hash do e-mail (minúsculo, sem espaços)',
+    lerTokenDeDescadastro($tokenD, 'segredo-teste') === ['id_escola' => 7, 'email_hash' => hash('sha256', 'mae@exemplo.test')]
+    && !str_contains($tokenD, 'exemplo'));
+$alterado = '8' . substr($tokenD, 1);
+afirmar('descadastro: token alterado, de outro segredo, truncado ou vazio não vale',
+    lerTokenDeDescadastro($alterado, 'segredo-teste') === null && lerTokenDeDescadastro($tokenD, 'outro') === null
+    && lerTokenDeDescadastro(substr($tokenD, 0, -1), 'segredo-teste') === null && lerTokenDeDescadastro(null, 'segredo-teste') === null
+    && lerTokenDeDescadastro($tokenD, '') === null);
+afirmar('descadastro: List-Unsubscribe de um clique (RFC 8058)',
+    cabecalhosDeDescadastro('https://api.x/publico/descadastrar.php?t=a') === ['List-Unsubscribe' => '<https://api.x/publico/descadastrar.php?t=a>', 'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click']);
+putenv('API_URL_PUBLICA');
+putenv('RENDER_EXTERNAL_URL');
+$semEndereco = urlPublicaDaApi() === null && linkDeDescadastro(1, 'a@b.test') === null;
+putenv('RENDER_EXTERNAL_URL=https://bio-api.onrender.com/');
+$doRender = urlPublicaDaApi() === 'https://bio-api.onrender.com';
+putenv('API_URL_PUBLICA=https://api.bio.example');
+putenv('JWT_SECRET_KEY=chave-dos-testes-unitarios-com-32-chars');
+$linkD = (string) linkDeDescadastro(3, 'a@b.test');
+afirmar('descadastro: link na API_URL_PUBLICA (ou no RENDER_EXTERNAL_URL); sem endereço, sem link', $semEndereco && $doRender
+    && str_starts_with($linkD, 'https://api.bio.example/publico/descadastrar.php?t=3.')
+    && lerTokenDeDescadastro(substr($linkD, strpos($linkD, 't=') + 2), (string) segredoDoDescadastro())['id_escola'] === 3);
+putenv('API_URL_PUBLICA');
+putenv('RENDER_EXTERNAL_URL');
+putenv('JWT_SECRET_KEY');
+$emailComLink = emailDoAviso('E.E. Teste', 'Oi', false, null, 'https://api.bio.example/publico/descadastrar.php?t=1.a.b');
+afirmar('descadastro: o rodapé traz o link (clicável no HTML)',
+    str_ends_with($emailComLink['texto'], 'Para não receber mais e-mails da escola por aqui: https://api.bio.example/publico/descadastrar.php?t=1.a.b')
+    && str_contains($emailComLink['html'], '<a href="https://api.bio.example/publico/descadastrar.php?t=1.a.b"'));
+$pedidoResend = pedidoDeEmail('resend', 't', 'A <a@b.test>', 'c@d.test', 'Assunto', 'Texto', null, null, null, ['List-Unsubscribe' => '<https://x>']);
+$pedidoBrevo = pedidoDeEmail('brevo', 't', 'A <a@b.test>', 'c@d.test', 'Assunto', 'Texto', null, null, null, ['List-Unsubscribe' => '<https://x>']);
+afirmar('e-mail: cabeçalhos da mensagem vão em "headers" no Resend e no Brevo (e não vão quando não há)',
+    ($pedidoResend['corpo']['headers'] ?? null) === ['List-Unsubscribe' => '<https://x>'] && ($pedidoBrevo['corpo']['headers'] ?? null) === ['List-Unsubscribe' => '<https://x>']
+    && !isset(pedidoDeEmail('resend', 't', 'a@b.test', 'c@d.test', 'A', 'T')['corpo']['headers']));
+$pagina = paginaDoDescadastro('Título <x>', "Linha 1\nLinha 2", 'Não receber mais', 'https://site.x/politica-de-privacidade');
+afirmar('descadastro: página em pt-BR, escapada, com o botão que confirma (POST) e a política',
+    str_contains($pagina, 'lang="pt-BR"') && str_contains($pagina, 'Título &lt;x&gt;') && str_contains($pagina, '<form method="post"><button type="submit">Não receber mais</button>')
+    && str_contains($pagina, 'Linha 1<br>') && str_contains($pagina, 'href="https://site.x/politica-de-privacidade"')
+    && !str_contains(paginaDoDescadastro('T', 'x'), '<form'));
+
+// ---------- LGPD: consentimento da biometria ----------
+afirmar('consentimento: detalhes opcionais (método, versão do termo, evidência)',
+    lerDetalhesDoConsentimento([])[0] === ['metodo' => null, 'versao_termo' => null, 'evidencia' => null]
+    && lerDetalhesDoConsentimento(['metodo' => 'termo_assinado', 'versao_termo' => ' v1 ', 'evidencia' => 'Pasta 3'])[0]
+        === ['metodo' => 'termo_assinado', 'versao_termo' => 'v1', 'evidencia' => 'Pasta 3']
+    && lerDetalhesDoConsentimento(['metodo' => 'whatsapp'])[0] === null
+    && lerDetalhesDoConsentimento(['evidencia' => str_repeat('a', 301)])[0] === null);
+
+// ---------- LGPD: pedidos dos titulares, exportação e retenção ----------
+afirmar('pedido: prazo de 15 dias (vira o ano)', prazoDoPedido('2026-12-20') === '2027-01-04');
+afirmar('pedido: no prazo, vence hoje, atrasado, encerrado', situacaoDoPrazo('2026-12-10', 'aberto', '2026-12-09') === 'no_prazo'
+    && situacaoDoPrazo('2026-12-10', 'aberto', '2026-12-10') === 'vence_hoje' && situacaoDoPrazo('2026-12-10', 'aberto', '2026-12-11') === 'atrasado'
+    && situacaoDoPrazo('2026-12-10', 'concluido', '2026-12-30') === 'encerrado');
+[$pedidoOk] = lerPedidoDoTitular(['tipo' => 'acesso', 'titular' => 'aluno', 'id_aluno' => 5, 'solicitante' => ' Mãe ', 'recebido_em' => '2026-12-01'], '2026-12-14');
+afirmar('pedido: lido com o prazo', $pedidoOk === ['tipo' => 'acesso', 'titular' => 'aluno', 'id_aluno' => 5, 'id_responsavel' => null,
+    'solicitante' => 'Mãe', 'descricao' => null, 'recebido_em' => '2026-12-01', 'prazo_em' => '2026-12-16']);
+afirmar('pedido: tipo, titular, cadastro, solicitante e data (não futura) são conferidos',
+    lerPedidoDoTitular(['tipo' => 'x', 'titular' => 'aluno', 'id_aluno' => 5, 'solicitante' => 'M'], '2026-12-14')[0] === null
+    && lerPedidoDoTitular(['tipo' => 'acesso', 'titular' => 'professor', 'id_aluno' => 5, 'solicitante' => 'M'], '2026-12-14')[0] === null
+    && lerPedidoDoTitular(['tipo' => 'acesso', 'titular' => 'responsavel', 'id_aluno' => 5, 'solicitante' => 'M'], '2026-12-14')[0] === null
+    && lerPedidoDoTitular(['tipo' => 'acesso', 'titular' => 'aluno', 'id_aluno' => 5, 'solicitante' => ' '], '2026-12-14')[0] === null
+    && lerPedidoDoTitular(['tipo' => 'acesso', 'titular' => 'aluno', 'id_aluno' => 5, 'solicitante' => 'M', 'recebido_em' => '2026-12-15'], '2026-12-14')[0] === null
+    && lerPedidoDoTitular(['tipo' => 'acesso', 'titular' => 'aluno', 'id_aluno' => 5, 'solicitante' => 'M'], '2026-12-14')[0]['prazo_em'] === '2026-12-29');
+$csv = csvDaExportacao(['aluno' => ['nome_aluno' => 'ANA', 'genero_aluno' => null], 'atrasos' => [['motivo' => '=HYPERLINK("x")', 'justificado' => true], ['motivo' => '-5', 'justificado' => false]], 'vazio' => []]);
+afirmar('exportação CSV: BOM, uma linha por campo, fórmulas neutralizadas, sim/não',
+    str_starts_with($csv, "\xEF\xBB\xBFsecao,item,campo,valor\n") && str_contains($csv, "aluno,1,nome_aluno,ANA\n") && str_contains($csv, "aluno,1,genero_aluno,\n")
+    && str_contains($csv, "atrasos,1,motivo,\"'=HYPERLINK(\"\"x\"\")\"\n") && str_contains($csv, "atrasos,1,justificado,sim\n")
+    && str_contains($csv, "atrasos,2,motivo,-5\n") && str_contains($csv, "atrasos,2,justificado,não\n") && !str_contains($csv, 'vazio'));
+afirmar('exportação: formato json (padrão) ou csv; pedido opcional', lerOpcoesDaExportacao([])[0] === ['formato' => 'json', 'id_pedido' => null]
+    && lerOpcoesDaExportacao(['formato' => 'csv', 'id_pedido' => 4])[0] === ['formato' => 'csv', 'id_pedido' => 4]
+    && lerOpcoesDaExportacao(['formato' => 'xml'])[0] === null && lerOpcoesDaExportacao(['id_pedido' => '4'])[0] === null);
+afirmar('retenção: o texto diz o prazo e que nada é apagado automaticamente', str_contains(textoDaRetencao(1), 'por 1 mês')
+    && str_contains(textoDaRetencao(12), 'por 12 meses') && str_contains(textoDaRetencao(12), 'não apaga nada automaticamente'));
+afirmar('migração 028 registrada no que o código espera do banco', in_array('tb_aceite_documento', OBJETOS_POR_MIGRACAO['028'], true)
+    && in_array('tb_aluno.genero_aluno:nulo', OBJETOS_POR_MIGRACAO['028'], true));
 
 // ---------- resultado ----------
 $passou = $totalTestes - count($falhas);

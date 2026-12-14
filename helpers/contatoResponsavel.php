@@ -2,6 +2,7 @@
 require_once __DIR__ . '/notificacao.php';
 require_once __DIR__ . '/provedores.php';
 require_once __DIR__ . '/validacao.php';
+require_once __DIR__ . '/documentosLegais.php';
 
 /**
  * Envio de mensagens aos responsáveis: WhatsApp e e-mail. Quem decide
@@ -146,11 +147,12 @@ function escolaViaBioFrequencia(string $escola): string {
 
 /**
  * O fim de toda mensagem de WhatsApp: de quem é, que o número não lê
- * respostas e como parar de receber. Função pura.
+ * respostas, a política de privacidade e como parar de receber.
  */
 function rodapeDoWhatsapp(string $escola): string {
     return 'Enviado por ' . escolaViaBioFrequencia($escola)
-        . '. Este número não recebe respostas: para falar com a escola, use o contato dela. '
+        . '. Este número não recebe respostas: para falar com a escola (ou pedir a exclusão dos seus dados), use o contato dela. '
+        . 'Privacidade: ' . urlDaPoliticaDePrivacidade() . '. '
         . 'Para não receber mais mensagens por aqui, responda SAIR.';
 }
 
@@ -158,11 +160,25 @@ function comRodapeDoWhatsapp(string $mensagem, string $escola): string {
     return rtrim($mensagem) . "\n\n" . rodapeDoWhatsapp($escola);
 }
 
-/** O fim de todo e-mail de aviso: de quem é e como falar com a escola. Função pura. */
-function rodapeDoEmail(string $escola, bool $temEmailParaResposta): string {
+/**
+ * O fim de todo e-mail de aviso: de quem é, como falar com a escola, por
+ * que a pessoa recebe, quem é a controladora dos dados, a política de
+ * privacidade, como pedir a exclusão e como parar de receber ($linkDescadastro;
+ * sem ele, pedir à escola).
+ */
+function rodapeDoEmail(string $escola, bool $temEmailParaResposta, ?string $linkDescadastro = null): string {
+    $escola = trim($escola);
     return 'Enviado por ' . escolaViaBioFrequencia($escola) . ".\n" . ($temEmailParaResposta
         ? 'Para falar com a escola, é só responder este e-mail.'
-        : 'Este endereço não recebe respostas: para falar com a escola, use o contato dela.');
+        : 'Este endereço não recebe respostas: para falar com a escola, use o contato dela.')
+        . "\n\nVocê recebe este e-mail porque está cadastrado(a) como responsável por um(a) aluno(a) da $escola, "
+        . 'que usa o BioFrequência para avisar as famílias sobre a frequência escolar. A escola é a controladora '
+        . "dos seus dados pessoais; o BioFrequência os trata em nome dela.\n"
+        . 'Política de privacidade: ' . urlDaPoliticaDePrivacidade() . "\n"
+        . "Para pedir acesso, correção ou exclusão dos seus dados, fale com a escola.\n"
+        . ($linkDescadastro !== null
+            ? 'Para não receber mais e-mails da escola por aqui: ' . $linkDescadastro
+            : 'Para não receber mais estes e-mails, peça à escola.');
 }
 
 const COR_PADRAO_DO_EMAIL = '#452ff6';
@@ -171,13 +187,14 @@ const COR_PADRAO_DO_EMAIL = '#452ff6';
  * O e-mail de um aviso, em texto e em HTML: o nome da escola no cabeçalho
  * (na cor dela, se tiver), a mensagem e o rodapé "Enviado por <Escola> via
  * BioFrequência". $temEmailParaResposta: a escola cadastrou o e-mail para
- * respostas (vai como Reply-To). Função pura.
+ * respostas (vai como Reply-To). $linkDescadastro: ver rodapeDoEmail. Os
+ * endereços do rodapé viram links no HTML.
  *
  * @return array{texto: string, html: string}
  */
-function emailDoAviso(string $escola, string $mensagem, bool $temEmailParaResposta, ?string $cor = null): array {
+function emailDoAviso(string $escola, string $mensagem, bool $temEmailParaResposta, ?string $cor = null, ?string $linkDescadastro = null): array {
     $cor = $cor !== null && preg_match('/^#[0-9a-f]{6}$/i', $cor) ? $cor : COR_PADRAO_DO_EMAIL;
-    $rodape = rodapeDoEmail($escola, $temEmailParaResposta);
+    $rodape = rodapeDoEmail($escola, $temEmailParaResposta, $linkDescadastro);
     $e = fn(string $valor) => htmlspecialchars($valor, ENT_QUOTES, 'UTF-8');
     $paragrafos = array_values(array_filter(array_map('trim', preg_split('/\R{2,}/u', trim($mensagem)) ?: [$mensagem]), fn($p) => $p !== ''));
     $corpo = '';
@@ -191,7 +208,7 @@ function emailDoAviso(string $escola, string $mensagem, bool $temEmailParaRespos
         . '<tr><td style="background:' . $cor . ';padding:20px 24px;color:#ffffff;font-size:18px;font-weight:bold">' . $e($escola) . '</td></tr>'
         . '<tr><td style="padding:24px;font-size:15px;line-height:1.6">' . $corpo . '</td></tr>'
         . '<tr><td style="padding:16px 24px;border-top:1px solid #e6e6ec;color:#5f6368;font-size:13px;line-height:1.5">'
-        . nl2br($e($rodape), false) . '</td></tr>'
+        . preg_replace('#https?://[^\s<]+#', '<a href="$0" style="color:#5f6368">$0</a>', nl2br($e($rodape), false)) . '</td></tr>'
         . '</table></body></html>';
     return ['texto' => rtrim($mensagem) . "\n\n--\n$rodape", 'html' => $html];
 }

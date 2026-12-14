@@ -347,7 +347,8 @@ $pdo->exec("
              tb_saida_antecipada, tb_aviso_limite, tb_calendario_escola, tb_configuracao_escola, tb_catalogo_escolas,
              tb_verificacao_email, tb_auditoria_registro, tb_canal_envio, tb_matricula, tb_backup_nome_aluno,
              tb_contato_comercial, tb_assinatura, tb_evento_pagamento, tb_codigo_familia, tb_pedido_codigo_familia,
-             tb_sessao_familia, tb_uso_assistente_ia, tb_registro_offline, tb_log_acesso_dado, tb_conversa_assistente_ia
+             tb_sessao_familia, tb_uso_assistente_ia, tb_registro_offline, tb_log_acesso_dado, tb_conversa_assistente_ia,
+             tb_aceite_documento, tb_descadastro_email, tb_evento_consentimento_biometria, tb_pedido_titular
              RESTART IDENTITY CASCADE
 ");
 $pdo->exec("DELETE FROM tb_escola WHERE id_escola <> 1");
@@ -3013,6 +3014,205 @@ verificar('quem respondeu SAIR não recebe mais pelo WhatsApp: erro explicado, n
 // Os testes seguintes mandam de novo para este número.
 $pdo->exec("DELETE FROM tb_descadastro_whatsapp");
 
+
+secao('LGPD: aceites, descadastro do e-mail, consentimento, exportação, anonimização e pedidos');
+$docAtual = fn(string $documento, string $versao = '2026-12-rascunho-1') => ['documento' => $documento, 'versao' => $versao,
+    'hash_sha256' => hash('sha256', "texto de $documento")];
+$r = post('conta/perfil.php', [], $tComum1);
+verificar('aceites: com TERMOS_ATIVOS desligado, nada fica pendente', $r['status'] === 200
+    && ($r['json']['dados']['termos_ativos'] ?? null) === false && ($r['json']['dados']['aceites_pendentes'] ?? null) === [], $r['texto']);
+$r = post('conta/aceitar.php', ['aceites' => [$docAtual('termos-de-uso'), $docAtual('politica-de-privacidade'), $docAtual('acordo-tratamento-dados')]],
+    $tGestao1, ['User-Agent: Navegador de teste']);
+$aceiteGravado = sql("SELECT documento, versao, hash_sha256, ip, user_agent, id_escola FROM tb_aceite_documento WHERE id_coordenacao = ? ORDER BY documento", [$idCoord1]);
+verificar('aceites: a gestão aceita os três documentos; fica a versão, o hash, o IP e o navegador', $r['status'] === 200
+    && count($aceiteGravado) === 3 && $aceiteGravado[0]['documento'] === 'acordo-tratamento-dados'
+    && $aceiteGravado[1]['hash_sha256'] === hash('sha256', 'texto de politica-de-privacidade') && $aceiteGravado[1]['user_agent'] === 'Navegador de teste'
+    && $aceiteGravado[1]['ip'] !== null && (int) $aceiteGravado[1]['id_escola'] === 1, $aceiteGravado ?: $r['texto']);
+verificar('aceites: a coordenação não aceita o acordo da gestão (422); versão antiga pede recarregar (409); lista vazia (422)',
+    post('conta/aceitar.php', ['aceites' => [$docAtual('acordo-tratamento-dados')]], $tComum1)['status'] === 422
+    && post('conta/aceitar.php', ['aceites' => [$docAtual('termos-de-uso', '2020-01')]], $tComum1)['status'] === 409
+    && post('conta/aceitar.php', ['aceites' => []], $tComum1)['status'] === 422);
+$r = post('conta/aceites.php', [], $tGestao1);
+verificar('"Meus aceites": os aceites da conta com data UTC e as versões atuais', $r['status'] === 200
+    && count($r['json']['dados']['aceites'] ?? []) === 3 && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', (string) ($r['json']['dados']['aceites'][0]['aceito_em'] ?? '')) === 1
+    && count($r['json']['dados']['documentos'] ?? []) === 3 && count(post('conta/aceites.php', [], $tComum1)['json']['dados']['documentos'] ?? []) === 2, $r['texto']);
+$recusado = false;
+try { $pdo->exec("UPDATE tb_aceite_documento SET versao = 'x'"); } catch (PDOException $e) { $recusado = true; }
+verificar('aceites: a tabela só aceita inclusões (UPDATE recusado pelo banco)', $recusado);
+$r = naApiComCobranca(fn() => post('conta/perfil.php', [], $tComum1));
+verificar('aceites: com TERMOS_ATIVOS ligado, a conta vê os dois documentos pendentes', ($r['json']['dados']['termos_ativos'] ?? null) === true
+    && array_column($r['json']['dados']['aceites_pendentes'] ?? [], 'documento') === ['termos-de-uso', 'politica-de-privacidade'], $r['texto']);
+$r = naApiComCobranca(fn() => post('conta/aceitar.php', ['aceites' => [$docAtual('termos-de-uso'), $docAtual('politica-de-privacidade')]], $tComum1));
+verificar('aceites: depois de aceitar, nada pendente', $r['status'] === 200 && ($r['json']['dados']['aceites_pendentes'] ?? null) === [], $r['texto']);
+$cadastroTermos = ['nome' => 'Pessoa Termos', 'email' => 'termos@escola.test', 'senha' => 'SenhaForte#2026', 'cargo' => 'secretaria',
+    'nome_escola' => 'Escola dos Termos'];
+$r = naApiComCobranca(fn() => post('user/addCoord.php', $cadastroTermos));
+verificar('cadastro com TERMOS_ATIVOS: sem o aceite, 422 no campo aceites', $r['status'] === 422 && ($r['json']['dados']['campo'] ?? '') === 'aceites', $r['texto']);
+$r = naApiComCobranca(fn() => post('user/addCoord.php', $cadastroTermos + ['aceites' => [$docAtual('termos-de-uso'), $docAtual('politica-de-privacidade')]]));
+$idTermos = (int) valor("SELECT id_coordenacao FROM tb_coordenacao WHERE email_coordenacao = 'termos@escola.test'");
+verificar('cadastro com o aceite: os dois documentos ficam registrados para a conta nova', $r['status'] === 200 && $idTermos > 0
+    && (int) valor("SELECT count(*) FROM tb_aceite_documento WHERE id_coordenacao = ?", [$idTermos]) === 2, $r['texto']);
+$escolaTermos = (int) valor("SELECT id_escola FROM tb_coordenacao WHERE id_coordenacao = ?", [$idTermos]);
+$pdo->prepare("DELETE FROM tb_verificacao_email WHERE id_coordenacao = ?")->execute([$idTermos]);
+$pdo->prepare("DELETE FROM tb_coordenacao WHERE id_coordenacao = ?")->execute([$idTermos]);
+$pdo->prepare("DELETE FROM tb_escola WHERE id_escola = ?")->execute([$escolaTermos]);
+
+// Descadastro do e-mail.
+$antesE = count(emailsPara('resp.e@exemplo.test'));
+$r = post('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá, {responsavel}.',
+    'destinos' => [['id_responsavel' => $respE, 'canal' => 'email']], 'chave' => 'lgpd-1-' . bin2hex(random_bytes(8))], $tGestao1);
+$emailLgpd = array_values(emailsPara('resp.e@exemplo.test'))[$antesE] ?? [];
+preg_match('#https://api-teste\.example/publico/descadastrar\.php\?t=([A-Za-z0-9._-]+)#', (string) ($emailLgpd['texto'] ?? ''), $m);
+$tokenSair = $m[1] ?? '';
+verificar('e-mail de aviso: rodapé com a escola controladora, a política e o link de descadastro; List-Unsubscribe de um clique',
+    $tokenSair !== '' && str_contains((string) $emailLgpd['texto'], 'A escola é a controladora')
+    && str_contains((string) $emailLgpd['texto'], 'https://site-teste.example/politica-de-privacidade')
+    && ($emailLgpd['headers']['List-Unsubscribe'] ?? '') === "<https://api-teste.example/publico/descadastrar.php?t=$tokenSair>"
+    && ($emailLgpd['headers']['List-Unsubscribe-Post'] ?? '') === 'List-Unsubscribe=One-Click', $emailLgpd ?: $r['texto']);
+$r = req('GET', "publico/descadastrar.php?t=$tokenSair");
+verificar('descadastro: abrir o link mostra a página com o botão e não descadastra (antivírus abrem links)', $r['status'] === 200
+    && str_contains($r['texto'], '<form method="post">') && str_starts_with($r['h']['content-type'] ?? '', 'text/html')
+    && (int) valor("SELECT count(*) FROM tb_descadastro_email") === 0, $r['texto']);
+verificar('descadastro: link alterado é recusado (400)', req('GET', 'publico/descadastrar.php?t=9' . substr($tokenSair, 1))['status'] === 400
+    && req('POST', 'publico/descadastrar.php?t=' . substr($tokenSair, 0, -2) . 'AA', 'List-Unsubscribe=One-Click')['status'] === 400
+    && (int) valor("SELECT count(*) FROM tb_descadastro_email") === 0);
+$r = req('POST', "publico/descadastrar.php?t=$tokenSair", 'List-Unsubscribe=One-Click');
+verificar('descadastro: o "um clique" do programa de e-mail grava só o hash do endereço', $r['status'] === 200
+    && valor("SELECT id_escola || '|' || email_hash || '|' || origem FROM tb_descadastro_email") === '1|' . hash('sha256', 'resp.e@exemplo.test') . '|um-clique', $r['texto']);
+$antesE = count(emailsPara('resp.e@exemplo.test'));
+$r = post('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá.',
+    'destinos' => [['id_responsavel' => $respE, 'canal' => 'email']], 'chave' => 'lgpd-2-' . bin2hex(random_bytes(8))], $tGestao1);
+verificar('descadastrado não recebe mais e-mail da escola: erro explicado, nada sai', ($r['json']['dados']['resultados'][0]['status'] ?? '') === 'erro'
+    && str_contains((string) ($r['json']['dados']['resultados'][0]['erro'] ?? ''), 'descadastro') && count(emailsPara('resp.e@exemplo.test')) === $antesE, $r['texto']);
+// Os testes seguintes mandam de novo para este endereço.
+$pdo->exec("DELETE FROM tb_descadastro_email");
+
+// Gênero opcional, consentimento da biometria com histórico.
+$r = post('user/addaluno.php', ['nome_aluno' => 'Lia Lgpd', 'id_sala' => $sala1, 'dta_nasc_aluno' => '2012-03-04'], $tGestao1);
+$lia = (int) ($r['json']['dados']['id_aluno'] ?? 0);
+verificar('aluno sem gênero: cadastrado com o gênero vazio (minimização)', $r['status'] === 200 && $lia > 0
+    && valor("SELECT genero_aluno FROM tb_aluno WHERE id_aluno = ?", [$lia]) === null, $r['texto']);
+verificar('gênero do aluno inválido ainda é recusado (422)',
+    post('user/addaluno.php', ['nome_aluno' => 'X', 'id_sala' => $sala1, 'dta_nasc_aluno' => '2012-03-04', 'genero_aluno' => 'Z'], $tGestao1)['status'] === 422);
+$respLia = (int) ($addResp($tGestao1, $lia, gerarCpf(601), '(11) 96666-0601', 'Feminino',
+    ['nome_responsavel' => 'Rosa Lgpd', 'email_responsavel' => 'rosa.lgpd@exemplo.test', 'parentesco' => 'Mãe'])['json']['dados']['id_responsavel'] ?? 0);
+$r = post('biometria/consentimento.php', ['id_aluno' => $lia, 'id_responsavel' => $respLia, 'metodo' => 'termo_assinado',
+    'versao_termo' => 'termo-biometria-v1', 'evidencia' => 'Termo arquivado na secretaria'], $tGestao1);
+verificar('consentimento pelo cadastro do responsável: o nome vem do cadastro e o estado atual é gravado', $r['status'] === 200 && $respLia > 0
+    && valor("SELECT nome_responsavel FROM tb_consentimento_biometria WHERE id_aluno = ?", [$lia]) === 'Rosa Lgpd', $r['texto']);
+verificar('consentimento: responsável de outro aluno é recusado (422); método desconhecido (422)',
+    post('biometria/consentimento.php', ['id_aluno' => $lia, 'id_responsavel' => $respE], $tGestao1)['status'] === 422
+    && post('biometria/consentimento.php', ['id_aluno' => $lia, 'nome_responsavel' => 'Rosa', 'metodo' => 'whatsapp'], $tGestao1)['status'] === 422);
+post('biometria/consentimento.php', ['id_aluno' => $lia, 'revogar' => true, 'evidencia' => 'Pedido da mãe por escrito'], $tGestao1);
+post('biometria/consentimento.php', ['id_aluno' => $lia, 'nome_responsavel' => 'Rosa Lgpd', 'metodo' => 'presencial'], $tGestao1);
+$r = post('biometria/historicoConsentimento.php', ['id_aluno' => $lia], $tComum1);
+$eventosLia = $r['json']['dados']['eventos'] ?? [];
+verificar('consentimento: concessão, revogação e nova concessão ficam no histórico, com o responsável, o método e a evidência',
+    $r['status'] === 200 && array_column($eventosLia, 'acao') === ['concedido', 'revogado', 'concedido']
+    && ($eventosLia[0]['id_responsavel'] ?? null) === $respLia && ($eventosLia[0]['metodo'] ?? '') === 'termo_assinado'
+    && ($eventosLia[1]['evidencia'] ?? '') === 'Pedido da mãe por escrito' && ($eventosLia[1]['nome_responsavel'] ?? '') === 'Rosa Lgpd', $r['texto']);
+verificar('consentimento: histórico de aluno de outra escola (404)', post('biometria/historicoConsentimento.php', ['id_aluno' => $lia], $t2)['status'] === 404);
+$recusado = false;
+try { $pdo->exec("DELETE FROM tb_evento_consentimento_biometria"); } catch (PDOException $e) { $recusado = true; }
+verificar('consentimento: o histórico só aceita inclusões (DELETE recusado)', $recusado);
+
+// Ficha do aluno, exportação e registro de acesso.
+$logsAntes = (int) valor("SELECT count(*) FROM tb_log_acesso_dado WHERE tipo_dado = 'ficha_aluno' AND id_registro = ?", [$lia]);
+post('user/historicoAluno.php', ['id_aluno' => $lia], $tComum1);
+verificar('abrir a ficha do aluno fica registrado (quem e quando)',
+    (int) valor("SELECT count(*) FROM tb_log_acesso_dado WHERE tipo_dado = 'ficha_aluno' AND id_registro = ? AND id_coordenacao = ?", [$lia, $idCoord7]) === $logsAntes + 1);
+verificar('exportar dados: só a gestão (403)', post('lgpd/exportarAluno.php', ['id_aluno' => $lia], $tComum1)['status'] === 403
+    && post('lgpd/exportarResponsavel.php', ['id_responsavel' => $respLia], $tComum1)['status'] === 403);
+$r = post('lgpd/exportarAluno.php', ['id_aluno' => $lia], $tGestao1);
+$exportLia = $r['json']['dados']['dados'] ?? [];
+verificar('exportar aluno (JSON): cadastro, responsáveis, consentimento e biometria sem os vetores', $r['status'] === 200
+    && ($exportLia['aluno']['nome_aluno'] ?? '') === 'LIA LGPD' && ($exportLia['responsaveis'][0]['nome_responsavel'] ?? '') === 'Rosa Lgpd'
+    && count($exportLia['consentimento_biometria'] ?? []) === 3 && ($exportLia['biometria']['facial_cadastrada'] ?? null) === false
+    && !str_contains($r['texto'], 'embedding'), $r['texto']);
+$r = post('lgpd/exportarAluno.php', ['id_aluno' => $lia, 'formato' => 'csv'], $tGestao1);
+verificar('exportar aluno (CSV): arquivo para baixar, com o BOM e uma linha por campo', $r['status'] === 200
+    && str_starts_with($r['h']['content-type'] ?? '', 'text/csv') && str_contains($r['h']['content-disposition'] ?? '', 'aluno-' . $lia . '.csv')
+    && str_starts_with($r['texto'], "\xEF\xBB\xBFsecao,item,campo,valor") && str_contains($r['texto'], 'aluno,1,nome_aluno,"LIA LGPD"'), substr($r['texto'], 0, 200));
+$r = post('lgpd/exportarResponsavel.php', ['id_responsavel' => $respLia], $tGestao1);
+verificar('exportar responsável: o CPF inteiro, os alunos e as preferências de contato', $r['status'] === 200
+    && ($r['json']['dados']['dados']['responsavel']['cpf_responsavel'] ?? '') !== '' && ($r['json']['dados']['dados']['alunos'][0]['parentesco'] ?? '') === 'Mãe'
+    && ($r['json']['dados']['dados']['preferencias_de_contato']['email_descadastrado'] ?? null) === false, $r['texto']);
+verificar('exportar: aluno ou responsável de outra escola (404)', post('lgpd/exportarAluno.php', ['id_aluno' => $zeca], $tGestao1)['status'] === 404
+    && post('lgpd/exportarResponsavel.php', ['id_responsavel' => $respLia + 100000], $tGestao1)['status'] === 404);
+verificar('cada exportação fica registrada', (int) valor("SELECT count(*) FROM tb_log_acesso_dado WHERE tipo_dado = 'exportacao' AND tabela = 'tb_aluno' AND id_registro = ?", [$lia]) === 2
+    && (int) valor("SELECT count(*) FROM tb_log_acesso_dado WHERE tipo_dado = 'exportacao' AND tabela = 'tb_responsavel' AND id_registro = ?", [$respLia]) === 1);
+
+// Pedidos dos titulares e anonimização.
+$hojeLgpd = (new DateTimeImmutable('now', $fuso))->format('Y-m-d');
+$r = post('lgpd/registrarPedido.php', ['tipo' => 'anonimizacao', 'titular' => 'aluno', 'id_aluno' => $lia, 'solicitante' => 'Rosa Lgpd (mãe)',
+    'descricao' => 'Pediu a exclusão dos dados depois da transferência.'], $tGestao1);
+$pedidoLia = (int) ($r['json']['dados']['id_pedido'] ?? 0);
+verificar('pedido do titular: registrado com o prazo de 15 dias', $r['status'] === 201 && $pedidoLia > 0
+    && ($r['json']['dados']['prazo_em'] ?? '') === (new DateTimeImmutable($hojeLgpd))->modify('+15 days')->format('Y-m-d'), $r['texto']);
+verificar('pedido do titular: só a gestão; aluno de outra escola (404); data futura (422)',
+    post('lgpd/registrarPedido.php', ['tipo' => 'acesso', 'titular' => 'aluno', 'id_aluno' => $lia, 'solicitante' => 'X'], $tComum1)['status'] === 403
+    && post('lgpd/registrarPedido.php', ['tipo' => 'acesso', 'titular' => 'aluno', 'id_aluno' => $zeca, 'solicitante' => 'X'], $tGestao1)['status'] === 404
+    && post('lgpd/registrarPedido.php', ['tipo' => 'acesso', 'titular' => 'aluno', 'id_aluno' => $lia, 'solicitante' => 'X',
+        'recebido_em' => (new DateTimeImmutable($hojeLgpd))->modify('+1 day')->format('Y-m-d')], $tGestao1)['status'] === 422);
+$r = post('lgpd/pedidos.php', ['situacao' => 'aberto'], $tGestao1);
+verificar('pedidos: lista com o titular e a situação do prazo', $r['status'] === 200
+    && ($r['json']['dados']['pedidos'][0]['id_pedido'] ?? 0) === $pedidoLia && ($r['json']['dados']['pedidos'][0]['prazo'] ?? '') === 'no_prazo'
+    && ($r['json']['dados']['pedidos'][0]['nome_titular'] ?? '') === 'LIA LGPD' && ($r['json']['dados']['prazo_dias'] ?? 0) === 15, $r['texto']);
+verificar('anonimizar: sem a confirmação (422); aluno ainda ativo (409); só a gestão (403)',
+    post('lgpd/anonimizarAluno.php', ['id_aluno' => $lia], $tGestao1)['status'] === 422
+    && post('lgpd/anonimizarAluno.php', ['id_aluno' => $lia, 'confirmacao' => 'ANONIMIZAR'], $tGestao1)['status'] === 409
+    && post('lgpd/anonimizarAluno.php', ['id_aluno' => $lia, 'confirmacao' => 'ANONIMIZAR'], $tComum1)['status'] === 403
+    && valor("SELECT nome_aluno FROM tb_aluno WHERE id_aluno = ?", [$lia]) === 'LIA LGPD');
+$pdo->prepare("INSERT INTO tb_notificacao (id_aluno, id_responsavel, mensagem, status_notificacao, canal, assunto) VALUES (?, ?, 'Lia chegou atrasada.', 'Enviado', 'email', 'Aviso: Lia')")
+    ->execute([$lia, $respLia]);
+$pdo->prepare("INSERT INTO tb_atraso (id_aluno, id_coordenacao, motivo_atraso, observacao_atraso) VALUES (?, ?, 'Transporte', 'A mãe ligou')")->execute([$lia, $idCoord1]);
+$r = post('user/situacaoAluno.php', ['id_aluno' => $lia, 'situacao' => 'transferido'], $tGestao1);
+verificar('anonimizar: o aluno sai da escola antes (transferido)', $r['status'] === 200, $r['texto']);
+$r = post('lgpd/anonimizarAluno.php', ['id_aluno' => $lia, 'confirmacao' => 'ANONIMIZAR', 'id_pedido' => $pedidoLia], $tGestao1);
+$liaDepois = sql("SELECT nome_aluno, dta_nasc_aluno, genero_aluno, anonimizado_em FROM tb_aluno WHERE id_aluno = ?", [$lia])[0] ?? [];
+$rosaDepois = sql("SELECT nome_responsavel, cpf_responsavel, telefone_responsavel, email_responsavel, anonimizado_em FROM tb_responsavel WHERE id_responsavel = ?", [$respLia])[0] ?? [];
+verificar('anonimizar aluno que saiu: nome trocado, sem nascimento e gênero; o cadastro e os registros continuam', $r['status'] === 200
+    && ($liaDepois['nome_aluno'] ?? '') === "ALUNO ANONIMIZADO #$lia" && $liaDepois['dta_nasc_aluno'] === null && $liaDepois['anonimizado_em'] !== null
+    && valor("SELECT motivo_atraso || '|' || COALESCE(observacao_atraso, '-') FROM tb_atraso WHERE id_aluno = ?", [$lia]) === 'Transporte|-'
+    && (int) valor("SELECT count(*) FROM tb_matricula WHERE id_aluno = ?", [$lia]) >= 1, $r['texto']);
+verificar('anonimizar aluno: consentimento apagado (com o evento), textos dos avisos apagados, responsável só dele anonimizado',
+    (int) valor("SELECT count(*) FROM tb_consentimento_biometria WHERE id_aluno = ?", [$lia]) === 0
+    && valor("SELECT origem FROM tb_evento_consentimento_biometria WHERE id_aluno = ? ORDER BY id_evento DESC LIMIT 1", [$lia]) === 'anonimizacao'
+    && valor("SELECT mensagem || '|' || COALESCE(assunto, '-') FROM tb_notificacao WHERE id_aluno = ?", [$lia]) === '[apagado na anonimização]|-'
+    && ($rosaDepois['nome_responsavel'] ?? '') === "RESPONSÁVEL ANONIMIZADO #$respLia" && $rosaDepois['cpf_responsavel'] === null
+    && $rosaDepois['email_responsavel'] === null && $rosaDepois['telefone_responsavel'] === null
+    && ($r['json']['dados']['responsaveis_anonimizados'] ?? 0) === 1 && ($r['json']['dados']['pedido_concluido'] ?? null) === true, [$r['texto'], $rosaDepois]);
+verificar('anonimizar de novo: 409; o pedido ficou concluído', post('lgpd/anonimizarAluno.php', ['id_aluno' => $lia, 'confirmacao' => 'ANONIMIZAR'], $tGestao1)['status'] === 409
+    && valor("SELECT situacao FROM tb_pedido_titular WHERE id_pedido = ?", [$pedidoLia]) === 'concluido');
+$respSolo = (int) ($addResp($tGestao1, $carla, gerarCpf(602), '(11) 96666-0602', 'Masculino', ['nome_responsavel' => 'Tio Lgpd'])['json']['dados']['id_responsavel'] ?? 0);
+$r = post('lgpd/anonimizarResponsavel.php', ['id_responsavel' => $respSolo, 'confirmacao' => 'ANONIMIZAR'], $tGestao1);
+verificar('anonimizar responsável: sem nome, CPF e vínculos; o aluno continua', $r['status'] === 200 && $respSolo > 0
+    && valor("SELECT nome_responsavel || '|' || COALESCE(cpf_responsavel, '-') FROM tb_responsavel WHERE id_responsavel = ?", [$respSolo]) === "RESPONSÁVEL ANONIMIZADO #$respSolo|-"
+    && (int) valor("SELECT count(*) FROM tb_aluno_responsavel WHERE id_responsavel = ?", [$respSolo]) === 0
+    && valor("SELECT anonimizado_em FROM tb_aluno WHERE id_aluno = ?", [$carla]) === null, $r['texto']);
+verificar('anonimizar responsável de outra escola (404)', post('lgpd/anonimizarResponsavel.php', ['id_responsavel' => $respE, 'confirmacao' => 'ANONIMIZAR'], $t2)['status'] === 404);
+$r = post('lgpd/registrarPedido.php', ['tipo' => 'correcao', 'titular' => 'responsavel', 'id_responsavel' => $respE, 'solicitante' => 'Resp E'], $tGestao1);
+$pedidoE = (int) ($r['json']['dados']['id_pedido'] ?? 0);
+verificar('responder pedido: recusado com a resposta; de novo, 404', post('lgpd/responderPedido.php', ['id_pedido' => $pedidoE, 'situacao' => 'recusado',
+    'resposta' => 'Os dados já estavam corretos.'], $tGestao1)['status'] === 200
+    && post('lgpd/responderPedido.php', ['id_pedido' => $pedidoE, 'situacao' => 'concluido', 'resposta' => 'x'], $tGestao1)['status'] === 404
+    && valor("SELECT situacao FROM tb_pedido_titular WHERE id_pedido = ?", [$pedidoE]) === 'recusado');
+$r = post('lgpd/logAcesso.php', ['id_aluno' => $lia], $tGestao1);
+verificar('registro de acesso: a gestão vê quem abriu, exportou e anonimizou; a coordenação não (403)', $r['status'] === 200
+    && count(array_intersect(['ficha_aluno', 'exportacao', 'anonimizacao'], array_unique(array_column($r['json']['dados']['registros'] ?? [], 'tipo_dado')))) === 3
+    && post('lgpd/logAcesso.php', [], $tComum1)['status'] === 403, $r['texto']);
+
+// Retenção depois do cancelamento: configurável e comunicada, sem exclusão automática.
+$r = post('lgpd/retencao.php', [], $tComum1);
+verificar('retenção: 12 meses por padrão, nada apagado sozinho', $r['status'] === 200 && ($r['json']['dados']['retencao_meses'] ?? 0) === 12
+    && ($r['json']['dados']['exclusao_automatica'] ?? null) === false && ($r['json']['dados']['pode_editar'] ?? null) === false
+    && str_contains((string) ($r['json']['dados']['texto'] ?? ''), 'não apaga nada automaticamente'), $r['texto']);
+verificar('retenção: só a gestão muda; de 1 a 120 meses', post('lgpd/salvarRetencao.php', ['retencao_meses' => 24], $tComum1)['status'] === 403
+    && post('lgpd/salvarRetencao.php', ['retencao_meses' => 0], $tGestao1)['status'] === 422
+    && post('lgpd/salvarRetencao.php', ['retencao_meses' => 24], $tGestao1)['status'] === 200
+    && (int) valor("SELECT retencao_meses FROM tb_configuracao_escola WHERE id_escola = 1") === 24
+    && (post('lgpd/retencao.php', [], $tGestao1)['json']['dados']['retencao_meses'] ?? 0) === 24);
+$pdo->exec("UPDATE tb_configuracao_escola SET retencao_meses = 12 WHERE id_escola = 1");
 
 // ------------------------------------------------------------ ciclo de vida (migração 016)
 // No fim do arquivo de propósito: encerra o ano letivo da escola Helen Keller.

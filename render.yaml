@@ -97,6 +97,14 @@ services:
         sync: false
       - key: SMTP_REMETENTE
         sync: false
+      # LGPD: o link "não receber mais" dos e-mails aponta para a API. Vazio,
+      # vale o RENDER_EXTERNAL_URL que o Render define sozinho.
+      - key: API_URL_PUBLICA
+        sync: false
+      # Bloqueio por aceite dos Termos/Política (helpers/documentosLegais.php).
+      # Desligado enquanto os textos forem rascunho; "1" liga.
+      - key: TERMOS_ATIVOS
+        value: "0"
       # Resumo semanal/mensal às famílias: a chave (16+ caracteres
       # aleatórios) que o workflow "Resumo às famílias" manda no cabeçalho
       # X-Chave-Agendador. Sem ela, o resumo não sai. O mesmo valor vai no

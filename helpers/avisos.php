@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/contatoResponsavel.php';
+require_once __DIR__ . '/descadastroEmail.php';
 require_once __DIR__ . '/indicadores.php';
 require_once __DIR__ . '/plano.php';
 
@@ -246,10 +247,16 @@ function entregarMensagem(
     if ($email === '') {
         return [ENVIO_FALHOU, $mensagem, 'e-mail: o responsável não tem e-mail cadastrado.', null];
     }
+    $idEscola = isset($escola['id_escola']) ? (int) $escola['id_escola'] : null;
+    if ($idEscola !== null && emailDescadastrado($idEscola, $email)) {
+        return [ENVIO_FALHOU, $mensagem, 'e-mail: o responsável pediu para não receber mais e-mails desta escola (descadastro). Use o WhatsApp ou fale com ele.', null];
+    }
+    $linkDescadastro = $idEscola !== null ? linkDeDescadastro($idEscola, $email) : null;
     $responderPara = $escola['email'] ?? null;
-    $conteudo = emailDoAviso($nomeEscola, $mensagem, $responderPara !== null);
+    $conteudo = emailDoAviso($nomeEscola, $mensagem, $responderPara !== null, null, $linkDescadastro);
     [$resultado, $motivo] = enviarEmailDeAviso(
-        $email, $assunto, $conteudo['texto'], $conteudo['html'], escolaViaBioFrequencia($nomeEscola), $chave, $responderPara
+        $email, $assunto, $conteudo['texto'], $conteudo['html'], escolaViaBioFrequencia($nomeEscola), $chave, $responderPara,
+        $linkDescadastro !== null ? cabecalhosDeDescadastro($linkDescadastro) : []
     );
     return [$resultado, $mensagem, $motivo, $resultado === ENVIO_SEM_PROVEDOR ? null : remetenteDoSistema()];
 }

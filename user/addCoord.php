@@ -7,6 +7,8 @@ require_once __DIR__ . '/../helpers/resposta.php';
 require_once __DIR__ . '/../helpers/senha.php';
 require_once __DIR__ . '/../helpers/sessao.php';
 require_once __DIR__ . '/../helpers/emailConta.php';
+require_once __DIR__ . '/../helpers/tentativas.php';
+require_once __DIR__ . '/../helpers/documentosLegais.php';
 
 /**
  * Cadastro de uma nova conta de coordenação. Aberto: o código de acesso
@@ -32,6 +34,11 @@ require_once __DIR__ . '/../helpers/emailConta.php';
  * Uma escola por conta (migração 008): do catálogo oficial
  * (escola/buscar.php) ou, se não estiver nele (escola municipal,
  * particular), criada com o nome informado.
+ *
+ * aceites: [{ documento, versao, hash_sha256 }] - os Termos de Uso e a
+ * Política de Privacidade aceitos no formulário (helpers/documentosLegais.php).
+ * Obrigatório com TERMOS_ATIVOS ligado; o acordo de tratamento de dados é
+ * aceito pela gestão no primeiro acesso.
  *
  * E-mail já cadastrado, nunca confirmado e com o link vencido: o cadastro
  * novo toma o lugar do antigo - senão um erro de digitação, ou alguém
@@ -72,6 +79,18 @@ if ($nomeEscola !== null && (!is_string($nomeEscola) || mb_strlen(trim($nomeEsco
 }
 if ($municipio !== null && (!is_string($municipio) || mb_strlen(trim($municipio)) > 60)) {
     enviarErro("O município deve ter no máximo 60 caracteres.", 422);
+}
+
+$aceites = [];
+foreach (is_array($dados['aceites'] ?? null) ? $dados['aceites'] : [] as $item) {
+    [$aceite, $erroAceite, $statusAceite] = lerAceite($item, 'coordenador');
+    if ($aceite === null) {
+        enviarErro($erroAceite, $statusAceite, null, ['campo' => 'aceites']);
+    }
+    $aceites[$aceite['documento']] = $aceite;
+}
+if (termosAtivos() && array_diff_key(documentosDoPapel('coordenador'), $aceites) !== []) {
+    enviarErro("Para criar a conta, leia e aceite os Termos de Uso e a Política de Privacidade.", 422, null, ['campo' => 'aceites']);
 }
 
 $nome  = trim($nome);
@@ -158,6 +177,10 @@ try {
         ");
         $insert->execute([$nome, $email, $senhaHash, $idEscola, $papel, $cargo]);
         $idNova = (int) $insert->fetchColumn();
+    }
+
+    foreach ($aceites as $aceite) {
+        registrarAceite($conexao, $idNova, (int) $idEscola, $aceite, ipDoCliente(), $_SERVER['HTTP_USER_AGENT'] ?? null);
     }
 
     $conexao->commit();

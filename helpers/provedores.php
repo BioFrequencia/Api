@@ -95,11 +95,12 @@ function partesDoRemetente(string $remetente): ?array {
 /**
  * O pedido de envio no formato do provedor: ['corpo' => ..., 'cabecalhos' => [...]],
  * já com a autorização (Resend: "Authorization: Bearer"; Brevo: "api-key").
- * Função pura.
+ * $cabecalhosDoEmail: cabeçalhos da mensagem (ex.: List-Unsubscribe), no
+ * campo "headers" dos dois provedores. Função pura.
  */
 function pedidoDeEmail(
     string $provedor, string $token, string $remetente, string $destino, string $assunto, string $texto,
-    ?string $html = null, ?string $responderPara = null, ?string $chaveDeIdempotencia = null
+    ?string $html = null, ?string $responderPara = null, ?string $chaveDeIdempotencia = null, array $cabecalhosDoEmail = []
 ): array {
     $responder = $responderPara !== null && trim($responderPara) !== '' ? trim($responderPara) : null;
     if ($provedor === 'brevo') {
@@ -116,6 +117,9 @@ function pedidoDeEmail(
         if ($responder !== null) {
             $corpo['replyTo'] = ['email' => $responder];
         }
+        if ($cabecalhosDoEmail !== []) {
+            $corpo['headers'] = $cabecalhosDoEmail;
+        }
         return ['corpo' => $corpo, 'cabecalhos' => ['api-key: ' . $token, 'Accept: application/json']];
     }
     $corpo = [
@@ -129,6 +133,9 @@ function pedidoDeEmail(
     }
     if ($responder !== null) {
         $corpo['reply_to'] = $responder;
+    }
+    if ($cabecalhosDoEmail !== []) {
+        $corpo['headers'] = $cabecalhosDoEmail;
     }
     $cabecalhos = ['Authorization: Bearer ' . $token];
     // O Resend não manda de novo um pedido com a mesma chave (24 h):
@@ -287,12 +294,13 @@ function remetenteFormatado(?string $nome, string $email): string {
  */
 function enviarEmailDetalhado(
     string $destino, string $assunto, string $texto, ?string $html = null,
-    ?string $chaveDeIdempotencia = null, ?string $responderPara = null, ?array $provedor = null
+    ?string $chaveDeIdempotencia = null, ?string $responderPara = null, ?array $provedor = null, array $cabecalhosDoEmail = []
 ): array {
     $provedor = $provedor ?? provedorHttpDeEmail();
     if ($provedor !== null) {
         $pedido = pedidoDeEmail(
-            provedorDeEmail($provedor['url']), $provedor['token'], $provedor['remetente'], $destino, $assunto, $texto, $html, $responderPara, $chaveDeIdempotencia
+            provedorDeEmail($provedor['url']), $provedor['token'], $provedor['remetente'], $destino, $assunto, $texto, $html, $responderPara,
+            $chaveDeIdempotencia, $cabecalhosDoEmail
         );
         return postarNoProvedor(enderecoDeEnvioDeEmail($provedor['url']), null, $pedido['corpo'], 'e-mail', $pedido['cabecalhos']);
     }
@@ -307,6 +315,9 @@ function enviarEmailDetalhado(
     ];
     if ($responderPara !== null && $responderPara !== '') {
         $cabecalhos[] = 'Reply-To: ' . $responderPara;
+    }
+    foreach ($cabecalhosDoEmail as $nome => $valor) {
+        $cabecalhos[] = $nome . ': ' . str_replace(["\r", "\n"], '', (string) $valor);
     }
     if (!@mail($destino, $assunto, $texto, implode("\r\n", $cabecalhos))) {
         error_log('[BioFrequenciaApi] Falha ao enviar e-mail.');
@@ -323,18 +334,19 @@ function enviarEmail(string $destino, string $assunto, string $texto, ?string $h
 /**
  * Um aviso às famílias pela conta de e-mail dos avisos do BioFrequência
  * (provedorHttpDeEmail(true)), com o nome "<Escola> via BioFrequência" no
- * remetente e a resposta indo para o e-mail da escola.
+ * remetente, a resposta indo para o e-mail da escola e, se vier, o
+ * List-Unsubscribe ($cabecalhosDoEmail, helpers/descadastroEmail.php).
  *
  * @return array{0: string, 1: ?string} [ENVIO_*, motivo da falha]
  */
 function enviarEmailDeAviso(
     string $destino, string $assunto, string $texto, string $html, string $nomeDoRemetente,
-    ?string $chaveDeIdempotencia = null, ?string $responderPara = null
+    ?string $chaveDeIdempotencia = null, ?string $responderPara = null, array $cabecalhosDoEmail = []
 ): array {
     $provedor = provedorHttpDeEmail(true);
     if ($provedor !== null) {
         $endereco = partesDoRemetente($provedor['remetente'])['email'] ?? $provedor['remetente'];
         $provedor['remetente'] = remetenteFormatado($nomeDoRemetente, $endereco);
     }
-    return enviarEmailDetalhado($destino, $assunto, $texto, $html, $chaveDeIdempotencia, $responderPara, $provedor);
+    return enviarEmailDetalhado($destino, $assunto, $texto, $html, $chaveDeIdempotencia, $responderPara, $provedor, $cabecalhosDoEmail);
 }

@@ -206,6 +206,7 @@ if (str_starts_with($caminho, '/email')) {
         'html'    => $dados['html'] ?? null,
         'chave'   => $_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? null,
         'reply_to' => $dados['reply_to'] ?? null,
+        'headers' => $dados['headers'] ?? null,
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
     if (array_filter($destinos, fn($destino) => str_ends_with($destino, '@falha.test'))) {
         http_response_code(500);

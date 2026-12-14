@@ -20,7 +20,6 @@ $idSala       = $dados["id_sala"] ?? null;
 $dtaNascAluno = $dados["dta_nasc_aluno"] ?? null;
 $generoAluno  = $dados["genero_aluno"] ?? null;
 
-$generosAceitos = ["Feminino", "Masculino"];
 
 if (!campoPreenchido($nomeAluno)) {
     enviarErro("Informe o nome do aluno.", 422);
@@ -31,8 +30,15 @@ if (!inteiroValido($idSala)) {
 if (!dataNascimentoValida($dtaNascAluno)) {
     enviarErro("Informe uma data de nascimento válida (não pode ser futura nem implausível).", 422);
 }
-if (!campoPreenchido($generoAluno) || !in_array($generoAluno, $generosAceitos, true)) {
-    enviarErro("Informe um gênero válido.", 422);
+// Gênero opcional (minimização: o sistema não usa para nada). Vazio vira NULL;
+// "Outro" (clientes antigos) vira "Indefinido", como no responsável.
+if (!campoPreenchido($generoAluno)) {
+    $generoAluno = null;
+} else {
+    $generoAluno = trim($generoAluno) === 'Outro' ? 'Indefinido' : trim($generoAluno);
+    if (!in_array($generoAluno, ['Feminino', 'Masculino', 'Indefinido'], true)) {
+        enviarErro("Informe um gênero válido (ou deixe em branco).", 422);
+    }
 }
 
 // Nome de aluno sempre em maiúsculas (pedido da escola; migração 016).

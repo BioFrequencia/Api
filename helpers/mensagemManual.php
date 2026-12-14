@@ -160,7 +160,8 @@ function montarEnvios(array $aluno, array $responsaveis, array $destinos, string
                 'data' => dataBr($hojeLocal),
             ]), $dadosEscola),
             'responder_para' => $canal === 'email' ? $dadosEscola['email'] : null,
-            'rodape' => $canal === 'whatsapp' ? rodapeDoWhatsapp($escola) : rodapeDoEmail($escola, $dadosEscola['email'] !== null),
+            'rodape' => $canal === 'whatsapp' ? rodapeDoWhatsapp($escola)
+                : rodapeDoEmail($escola, $dadosEscola['email'] !== null, urlPublicaDaApi() !== null ? '(link para descadastrar)' : null),
             'como' => $provedores[$canal] ? 'biofrequencia' : 'indisponivel',
         ];
     }
