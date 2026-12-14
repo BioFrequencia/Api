@@ -442,6 +442,21 @@ afirmar('cpfValido: curto', cpfValido('1234567890') === false);
 afirmar('normalizarGeneroResponsavel: "Outro" vira "Indefinido" (valor aceito pelo banco)', normalizarGeneroResponsavel('Outro') === 'Indefinido');
 afirmar('normalizarGeneroResponsavel: valor do banco', normalizarGeneroResponsavel('Feminino') === 'Feminino');
 afirmar('normalizarGeneroResponsavel: inválido', normalizarGeneroResponsavel('X') === null);
+afirmar('mensagemCpfInvalido: faltam números', mensagemCpfInvalido('123.456') === 'Informe os 11 números do CPF.');
+afirmar('mensagemCpfInvalido: 11 números com dígito errado', mensagemCpfInvalido('529.982.247-24') === 'CPF inválido: confira os números.');
+afirmar('mascararCpf: só os dígitos 7 a 9 aparecem', mascararCpf('52998224725') === '***.***.247-**' && mascararCpf('529.982.247-25') === '***.***.247-**');
+afirmar('mascararCpf: vazio vira null e legado estranho não vaza', mascararCpf(null) === null && mascararCpf('') === null && mascararCpf('12345') === '***');
+afirmar('celularValido: 11 dígitos com 9 depois do DDD', celularValido('(11) 98888-7777') === true);
+afirmar('celularValido: fixo e 11 dígitos sem 9 recusados', celularValido('(11) 3333-4444') === false && celularValido('11388887777') === false && celularValido(null) === false);
+afirmar('lerGeneroResponsavel: ausente ou vazio vira NULL sem erro', lerGeneroResponsavel(null) === [null, null] && lerGeneroResponsavel('  ') === [null, null]);
+afirmar('lerGeneroResponsavel: clientes antigos ("Outro") continuam aceitos', lerGeneroResponsavel('Outro') === ['Indefinido', null]);
+afirmar('lerGeneroResponsavel: valor estranho é erro', lerGeneroResponsavel('X')[1] !== null);
+afirmar('erroDoCanalResponsavel: WhatsApp exige celular', str_contains((string) erroDoCanalResponsavel('whatsapp', '1133334444', null), 'celular')
+    && erroDoCanalResponsavel('whatsapp', '11988887777', null) === null);
+afirmar('erroDoCanalResponsavel: e-mail exige e-mail, fixo serve', str_contains((string) erroDoCanalResponsavel('email', '1133334444', null), 'email')
+    && erroDoCanalResponsavel('email', '1133334444', 'a@b.test') === null);
+afirmar('erroDoCanalResponsavel: ambos exige celular e e-mail', erroDoCanalResponsavel('ambos', '11988887777', null) !== null
+    && erroDoCanalResponsavel('ambos', '1133334444', 'a@b.test') !== null && erroDoCanalResponsavel('ambos', '11988887777', 'a@b.test') === null);
 afirmar('mensagemDuplicidadeResponsavel: telefone', str_contains(mensagemDuplicidadeResponsavel('duplicate key value violates unique constraint "tb_responsavel_telefone_responsavel_key"'), 'telefone'));
 afirmar('mensagemDuplicidadeResponsavel: email', str_contains(mensagemDuplicidadeResponsavel('... "tb_responsavel_email_responsavel_key"'), 'email'));
 afirmar('mensagemDuplicidadeResponsavel: índices por escola (migração 018)',
@@ -2215,6 +2230,7 @@ afirmar('aviso com atraso: mostra o horário original e explica o atraso no fim'
     && str_ends_with($avisoAtrasado, 'Motivo: Ônibus. Aviso enviado com atraso: o registro ficou guardado no computador da escola até a conexão voltar.'));
 afirmar('aviso na hora: sem o texto do atraso', !str_contains(mensagemAvisoRegistro('E.E. Teste', 'Ana', 'atraso', '2026-12-12', '07:40', null, null), 'com atraso'));
 afirmar('migração 024 registrada para o health.php', (OBJETOS_POR_MIGRACAO['024'] ?? null) === ['tb_registro_offline', 'tb_registro_offline.pos_processado_em']);
+afirmar('migração 025 registrada para o health.php', (OBJETOS_POR_MIGRACAO['025'] ?? null) === ['tb_log_acesso_dado']);
 
 // ---------- resultado ----------
 $passou = $totalTestes - count($falhas);

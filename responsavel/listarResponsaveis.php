@@ -3,6 +3,7 @@ header('Content-Type: application/json; charset=utf-8');
 require_once __DIR__ . '/../helpers/cors.php';
 require_once __DIR__ . '/../database/conexao.php';
 require_once __DIR__ . '/../helpers/validacao.php';
+require_once __DIR__ . '/../helpers/validacaoResponsavel.php';
 require_once __DIR__ . '/../helpers/resposta.php';
 require_once __DIR__ . '/../helpers/escola.php';
 require_once __DIR__ . '/../Authentication/Authentication.php';
@@ -16,7 +17,8 @@ if (!inteiroValido($idAluno)) {
     enviarErro("Informe um aluno válido.", 422);
 }
 
-// CPF, telefone e email dos responsáveis: só para a escola do aluno.
+// Telefone e email dos responsáveis: só para a escola do aluno. O CPF vem
+// mascarado; a gestão vê o número inteiro pelo revelarCpf.php (registrado).
 $idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
 exigirAlunoDaEscola($conexao, $idAluno, $idEscola);
 
@@ -30,7 +32,8 @@ try {
         ORDER BY r.nome_responsavel
     ");
     $stmt->execute([$idAluno, $idEscola]);
-    $responsaveis = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $responsaveis = array_map(fn($r) => ['cpf_responsavel' => mascararCpf($r['cpf_responsavel'])] + $r,
+        $stmt->fetchAll(PDO::FETCH_ASSOC));
 
     enviarSucesso("Responsáveis carregados com sucesso.", $responsaveis);
 } catch (PDOException $erro) {

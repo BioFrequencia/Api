@@ -41,7 +41,9 @@ try {
     $nome = array_key_exists('nome_responsavel', $dados) ? $dados['nome_responsavel'] : $atual['nome_responsavel'];
     $telefone = array_key_exists('telefone_responsavel', $dados) ? $dados['telefone_responsavel'] : $atual['telefone_responsavel'];
     $email = array_key_exists('email_responsavel', $dados) ? $dados['email_responsavel'] : $atual['email_responsavel'];
-    $genero = array_key_exists('genero_responsavel', $dados) ? normalizarGeneroResponsavel($dados['genero_responsavel']) : $atual['genero_responsavel'];
+    [$genero, $erroGenero] = array_key_exists('genero_responsavel', $dados)
+        ? lerGeneroResponsavel($dados['genero_responsavel'])
+        : [$atual['genero_responsavel'], null];
     $canal = array_key_exists('canal_preferido', $dados) ? $dados['canal_preferido'] : $atual['canal_preferido'];
 
     if (!campoPreenchido($nome) || mb_strlen(trim($nome)) > 150) {
@@ -53,14 +55,23 @@ try {
     if (campoPreenchido($email) && (!emailValido($email) || mb_strlen(trim($email)) > 150)) {
         enviarErro("Informe um email válido (ou deixe em branco).", 422);
     }
-    if ($genero === null) {
-        enviarErro("Informe um gênero válido.", 422);
+    if ($erroGenero !== null) {
+        enviarErro($erroGenero, 422);
     }
     if (!in_array($canal, CANAIS_RESPONSAVEL, true)) {
         enviarErro("Canal inválido: use whatsapp, email ou ambos.", 422);
     }
     $email = campoPreenchido($email) ? mb_strtolower(trim($email)) : null;
-    if ($canal !== 'whatsapp' && $email === null) {
+    // Cadastros antigos com telefone fixo e WhatsApp continuam editáveis
+    // (o nome, por exemplo); a regra vale quando o contato ou o canal muda.
+    $mudouContato = somenteDigitos((string) $telefone) !== (string) $atual['telefone_responsavel']
+        || $canal !== $atual['canal_preferido'] || $email !== $atual['email_responsavel'];
+    if ($mudouContato) {
+        $erroCanal = erroDoCanalResponsavel($canal, $telefone, $email);
+        if ($erroCanal !== null) {
+            enviarErro($erroCanal, 422);
+        }
+    } elseif ($canal !== 'whatsapp' && $email === null) {
         enviarErro("Para receber os avisos por email, informe o email do responsável.", 422);
     }
 

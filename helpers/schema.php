@@ -36,6 +36,7 @@ const OBJETOS_POR_MIGRACAO = [
     '022' => ['tb_uso_assistente_ia'],
     '023' => ['tb_codigo_familia.chave_email', 'tb_pedido_codigo_familia', 'tb_sessao_familia.chave_email'],
     '024' => ['tb_registro_offline', 'tb_registro_offline.pos_processado_em'],
+    '025' => ['tb_log_acesso_dado'],
 ];
 
 /** Lista das migrações (números) com algum objeto ausente no banco. */

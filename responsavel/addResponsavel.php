@@ -19,8 +19,9 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * Cada escola tem o próprio cadastro do responsável (migração 018): CPF,
  * telefone e e-mail são únicos dentro da escola, não no banco inteiro. O
  * pai com um filho em cada escola é cadastrado nas duas, com os mesmos
- * dados; uma escola nunca vê nem altera o cadastro da outra. O banco
- * ainda tem CHECK no gênero ('Masculino','Feminino','Indefinido').
+ * dados; uma escola nunca vê nem altera o cadastro da outra. O gênero é
+ * opcional (NULL); quando vem, o banco tem CHECK ('Masculino','Feminino',
+ * 'Indefinido'). WhatsApp exige celular; e-mail exige e-mail.
  *
  * CPF já cadastrado NESTA escola:
  *  - vinculado a algum aluno: 409 com o id, para o site oferecer o
@@ -38,7 +39,7 @@ $nome = $dados["nome_responsavel"] ?? null;
 $cpf = $dados["cpf_responsavel"] ?? null;
 $telefone = $dados["telefone_responsavel"] ?? null;
 $email = $dados["email_responsavel"] ?? null;
-$genero = normalizarGeneroResponsavel($dados["genero_responsavel"] ?? null);
+[$genero, $erroGenero] = lerGeneroResponsavel($dados["genero_responsavel"] ?? null);
 $canal = $dados["canal_preferido"] ?? 'whatsapp';
 [$parentesco, $erroParentesco] = lerParentesco($dados["parentesco"] ?? null);
 
@@ -49,7 +50,7 @@ if (!campoPreenchido($nome) || mb_strlen(trim($nome)) > 150) {
     enviarErro("Informe o nome do responsável (até 150 caracteres).", 422);
 }
 if (!cpfValido($cpf)) {
-    enviarErro("Informe um CPF válido (11 dígitos).", 422);
+    enviarErro(mensagemCpfInvalido(is_string($cpf) ? $cpf : null), 422);
 }
 if (!telefoneValido($telefone)) {
     enviarErro("Informe um telefone válido (10 ou 11 dígitos, com DDD).", 422);
@@ -57,8 +58,8 @@ if (!telefoneValido($telefone)) {
 if (campoPreenchido($email) && (!emailValido($email) || mb_strlen(trim($email)) > 150)) {
     enviarErro("Informe um email válido (ou deixe em branco).", 422);
 }
-if ($genero === null) {
-    enviarErro("Informe um gênero válido.", 422);
+if ($erroGenero !== null) {
+    enviarErro($erroGenero, 422);
 }
 if (!in_array($canal, CANAIS_RESPONSAVEL, true)) {
     enviarErro("Canal inválido: use whatsapp, email ou ambos.", 422);
@@ -66,8 +67,9 @@ if (!in_array($canal, CANAIS_RESPONSAVEL, true)) {
 if ($erroParentesco !== null) {
     enviarErro($erroParentesco, 422);
 }
-if ($canal !== 'whatsapp' && !campoPreenchido($email)) {
-    enviarErro("Para receber os avisos por email, informe o email do responsável.", 422);
+$erroCanal = erroDoCanalResponsavel($canal, $telefone, $email);
+if ($erroCanal !== null) {
+    enviarErro($erroCanal, 422);
 }
 
 $nome = trim($nome);

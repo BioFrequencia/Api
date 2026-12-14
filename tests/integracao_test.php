@@ -347,7 +347,7 @@ $pdo->exec("
              tb_saida_antecipada, tb_aviso_limite, tb_calendario_escola, tb_configuracao_escola, tb_catalogo_escolas,
              tb_verificacao_email, tb_auditoria_registro, tb_canal_envio, tb_matricula, tb_backup_nome_aluno,
              tb_contato_comercial, tb_assinatura, tb_evento_pagamento, tb_codigo_familia, tb_pedido_codigo_familia,
-             tb_sessao_familia, tb_uso_assistente_ia, tb_registro_offline
+             tb_sessao_familia, tb_uso_assistente_ia, tb_registro_offline, tb_log_acesso_dado
              RESTART IDENTITY CASCADE
 ");
 $pdo->exec("DELETE FROM tb_escola WHERE id_escola <> 1");
@@ -755,6 +755,57 @@ verificar('outra escola editando responsável: 404', $r['status'] === 404, $r['t
 $r = post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respA, 'telefone_responsavel' => '123'], $t1);
 verificar('editar com telefone inválido: 422', $r['status'] === 422, $r['texto']);
 post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respA, 'canal_preferido' => 'whatsapp'], $t1);
+
+
+secao('Responsáveis: CPF mascarado, revelado pela gestão, contato e gênero');
+$mascaraA = '***.***.' . substr($cpfA, 6, 3) . '-**';
+$r = post('responsavel/listarDaEscola.php', [], $t1);
+$porResponsavel = array_column($r['json']['dados']['responsaveis'] ?? [], null, 'id_responsavel');
+verificar('lista da escola: CPF mascarado', ($porResponsavel[$respA]['cpf_responsavel'] ?? '') === $mascaraA
+    && !str_contains($r['texto'], $cpfA), $r['texto']);
+$r = post('responsavel/listarResponsaveis.php', ['id_aluno' => $carla], $t1);
+verificar('responsáveis do aluno: CPF mascarado', ($r['json']['dados'][0]['cpf_responsavel'] ?? '') === $mascaraA && !str_contains($r['texto'], $cpfA), $r['texto']);
+$r = post('responsavel/listarDaEscola.php', ['busca' => substr($cpfA, 3, 6)], $t1);
+verificar('busca com pedaço do CPF não acha (não serve para descobrir o número)', !in_array($respA, array_column($r['json']['dados']['responsaveis'] ?? [], 'id_responsavel'), true), $r['texto']);
+$r = post('responsavel/listarDaEscola.php', ['busca' => $cpfA], $t1);
+verificar('busca com o CPF inteiro acha', in_array($respA, array_column($r['json']['dados']['responsaveis'] ?? [], 'id_responsavel'), true), $r['texto']);
+$logsAntes = (int) valor("SELECT COUNT(*) FROM tb_log_acesso_dado");
+$r = post('responsavel/revelarCpf.php', ['id_responsavel' => $respA], $t1);
+verificar('gestão revela o CPF inteiro', $r['status'] === 200 && ($r['json']['dados']['cpf_responsavel'] ?? '') === $cpfA, $r['texto']);
+verificar('...e a consulta fica registrada (quem, escola, dado, cadastro)', (int) valor("SELECT COUNT(*) FROM tb_log_acesso_dado") === $logsAntes + 1
+    && valor("SELECT id_escola || '|' || id_coordenacao || '|' || tipo_dado || '|' || tabela || '|' || id_registro FROM tb_log_acesso_dado ORDER BY id_log DESC LIMIT 1")
+        === "1|{$idCoord1}|cpf|tb_responsavel|{$respA}");
+$recusado = false;
+try { $pdo->exec("DELETE FROM tb_log_acesso_dado"); } catch (PDOException $e) { $recusado = true; }
+verificar('registro de acesso só aceita inclusões', $recusado);
+$r = post('responsavel/revelarCpf.php', ['id_responsavel' => $respA2], $t1);
+verificar('revelar CPF de responsável de outra escola: 404', $r['status'] === 404 && !str_contains($r['texto'], $cpfA), $r['texto']);
+sql("UPDATE tb_coordenacao SET papel = 'coordenador' WHERE id_coordenacao = ?", [$idCoord1]);
+$r = post('responsavel/revelarCpf.php', ['id_responsavel' => $respA], $t1);
+verificar('coordenação (sem ser gestão) não revela o CPF: 403, sem registro', $r['status'] === 403
+    && (int) valor("SELECT COUNT(*) FROM tb_log_acesso_dado") === $logsAntes + 1, $r['texto']);
+sql("UPDATE tb_coordenacao SET papel = 'gestor' WHERE id_coordenacao = ?", [$idCoord1]);
+$r = $addResp($t1, $carla, '529.982.247-24', '(11) 99999-0011');
+verificar('CPF com 11 números e dígito errado: mensagem que manda conferir', $r['status'] === 422
+    && ($r['json']['mensagem'] ?? '') === 'CPF inválido: confira os números.', $r['texto']);
+$r = $addResp($t1, $carla, '1111', '(11) 99999-0011');
+verificar('CPF curto: mensagem dos 11 números', $r['status'] === 422 && ($r['json']['mensagem'] ?? '') === 'Informe os 11 números do CPF.', $r['texto']);
+$r = $addResp($t1, $carla, gerarCpf(31), '(11) 3333-0031', 'Feminino');
+verificar('WhatsApp com telefone fixo: 422 que pede celular', $r['status'] === 422 && str_contains($r['json']['mensagem'] ?? '', 'celular'), $r['texto']);
+$r = $addResp($t1, $carla, gerarCpf(31), '(11) 3333-0031', 'Feminino', ['canal_preferido' => 'email', 'email_responsavel' => 'fixo@exemplo.test']);
+$respFixo = (int) ($r['json']['dados']['id_responsavel'] ?? 0);
+verificar('e-mail com telefone fixo: 200', $r['status'] === 200 && $respFixo > 0, $r['texto']);
+$r = post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respFixo, 'canal_preferido' => 'whatsapp'], $t1);
+verificar('trocar para WhatsApp mantendo o fixo: 422', $r['status'] === 422 && str_contains($r['json']['mensagem'] ?? '', 'celular'), $r['texto']);
+post('responsavel/removerVinculo.php', ['id_aluno' => $carla, 'id_responsavel' => $respFixo], $t1);
+$r = post('responsavel/addResponsavel.php', ['id_aluno' => $carla, 'nome_responsavel' => 'Sem Gênero', 'cpf_responsavel' => gerarCpf(32),
+    'telefone_responsavel' => '(11) 99999-0032'], $t1);
+$respSemGenero = (int) ($r['json']['dados']['id_responsavel'] ?? 0);
+verificar('gênero opcional: cadastra com gênero NULL', $r['status'] === 200
+    && valor("SELECT COALESCE(genero_responsavel, 'nulo') FROM tb_responsavel WHERE id_responsavel = ?", [$respSemGenero]) === 'nulo', $r['texto']);
+$r = post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respSemGenero, 'genero_responsavel' => 'X'], $t1);
+verificar('gênero estranho na edição: 422', $r['status'] === 422, $r['texto']);
+post('responsavel/removerVinculo.php', ['id_aluno' => $carla, 'id_responsavel' => $respSemGenero], $t1);
 
 // ------------------------------------------------------------ migração 018
 secao('Migração 018: responsável de duas escolas vira um cadastro por escola');
