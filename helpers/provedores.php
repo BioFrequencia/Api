@@ -95,11 +95,12 @@ function partesDoRemetente(string $remetente): ?array {
 /**
  * O pedido de envio no formato do provedor: ['corpo' => ..., 'cabecalhos' => [...]],
  * já com a autorização (Resend: "Authorization: Bearer"; Brevo: "api-key").
- * Função pura.
+ * $cabecalhosDoEmail: cabeçalhos da mensagem (ex.: List-Unsubscribe), no
+ * campo "headers" dos dois provedores. Função pura.
  */
 function pedidoDeEmail(
     string $provedor, string $token, string $remetente, string $destino, string $assunto, string $texto,
-    ?string $html = null, ?string $responderPara = null, ?string $chaveDeIdempotencia = null
+    ?string $html = null, ?string $responderPara = null, ?string $chaveDeIdempotencia = null, array $cabecalhosDoEmail = []
 ): array {
     $responder = $responderPara !== null && trim($responderPara) !== '' ? trim($responderPara) : null;
     if ($provedor === 'brevo') {
@@ -116,6 +117,9 @@ function pedidoDeEmail(
         if ($responder !== null) {
             $corpo['replyTo'] = ['email' => $responder];
         }
+        if ($cabecalhosDoEmail !== []) {
+            $corpo['headers'] = $cabecalhosDoEmail;
+        }
         return ['corpo' => $corpo, 'cabecalhos' => ['api-key: ' . $token, 'Accept: application/json']];
     }
     $corpo = [
@@ -129,6 +133,9 @@ function pedidoDeEmail(
     }
     if ($responder !== null) {
         $corpo['reply_to'] = $responder;
+    }
+    if ($cabecalhosDoEmail !== []) {
+        $corpo['headers'] = $cabecalhosDoEmail;
     }
     $cabecalhos = ['Authorization: Bearer ' . $token];
     // O Resend não manda de novo um pedido com a mesma chave (24 h):
@@ -240,11 +247,41 @@ function postarNoProvedor(string $url, ?string $token, array $corpo, string $can
     return [ENVIO_OK, null];
 }
 
-/** Há algum jeito de enviar e-mail configurado? */
-function emailConfigurado(): bool {
-    $configurada = fn(string $nome) => trim((string) getenv($nome)) !== '';
-    return ($configurada('EMAIL_API_URL') && $configurada('EMAIL_API_TOKEN') && $configurada('EMAIL_REMETENTE'))
-        || $configurada('SMTP_REMETENTE');
+/**
+ * O provedor HTTP de e-mail: o da conta e do sistema (EMAIL_API_URL,
+ * EMAIL_API_TOKEN, EMAIL_REMETENTE) ou, com $avisos, o dos avisos às
+ * famílias (EMAIL_AVISOS_API_URL, EMAIL_AVISOS_API_TOKEN,
+ * EMAIL_AVISOS_REMETENTE - cada um, vazio, cai no EMAIL_* correspondente).
+ * null quando falta algum dos três.
+ *
+ * @return ?array{url: string, token: string, remetente: string}
+ */
+function provedorHttpDeEmail(bool $avisos = false): ?array {
+    $ler = fn(string $nome) => trim((string) getenv($nome));
+    $valor = fn(string $sufixo) => ($avisos ? $ler("EMAIL_AVISOS_$sufixo") : '') ?: $ler("EMAIL_$sufixo");
+    $configuracao = ['url' => $valor('API_URL'), 'token' => $valor('API_TOKEN'), 'remetente' => $valor('REMETENTE')];
+    return in_array('', $configuracao, true) ? null : $configuracao;
+}
+
+/** Há algum jeito de enviar e-mail configurado? $avisos: o dos avisos às famílias. */
+function emailConfigurado(bool $avisos = false): bool {
+    return provedorHttpDeEmail($avisos) !== null || trim((string) getenv('SMTP_REMETENTE')) !== '';
+}
+
+/** Texto sem quebras de linha nem < > " (vai no cabeçalho From do e-mail). Função pura. */
+function nomeDeRemetenteLimpo(?string $nome): ?string {
+    $limpo = trim((string) preg_replace('/[\x00-\x1F\x7F<>"]+/u', ' ', (string) $nome));
+    $limpo = (string) preg_replace('/\s+/u', ' ', $limpo);
+    return $limpo === '' ? null : mb_substr($limpo, 0, 100);
+}
+
+/** '"E.E. Maria via BioFrequência" <avisos@...>' (o nome entre aspas quando tem pontuação). Função pura. */
+function remetenteFormatado(?string $nome, string $email): string {
+    $nome = nomeDeRemetenteLimpo($nome);
+    if ($nome === null) {
+        return $email;
+    }
+    return (preg_match('/[()\[\]:;@\\\\,.]/u', $nome) ? "\"$nome\"" : $nome) . " <$email>";
 }
 
 /**
@@ -257,14 +294,15 @@ function emailConfigurado(): bool {
  */
 function enviarEmailDetalhado(
     string $destino, string $assunto, string $texto, ?string $html = null,
-    ?string $chaveDeIdempotencia = null, ?string $responderPara = null
+    ?string $chaveDeIdempotencia = null, ?string $responderPara = null, ?array $provedor = null, array $cabecalhosDoEmail = []
 ): array {
-    $url = getenv('EMAIL_API_URL');
-    $token = getenv('EMAIL_API_TOKEN');
-    $remetente = getenv('EMAIL_REMETENTE');
-    if ($url && $token && $remetente) {
-        $pedido = pedidoDeEmail(provedorDeEmail($url), trim($token), trim($remetente), $destino, $assunto, $texto, $html, $responderPara, $chaveDeIdempotencia);
-        return postarNoProvedor(enderecoDeEnvioDeEmail($url), null, $pedido['corpo'], 'e-mail', $pedido['cabecalhos']);
+    $provedor = $provedor ?? provedorHttpDeEmail();
+    if ($provedor !== null) {
+        $pedido = pedidoDeEmail(
+            provedorDeEmail($provedor['url']), $provedor['token'], $provedor['remetente'], $destino, $assunto, $texto, $html, $responderPara,
+            $chaveDeIdempotencia, $cabecalhosDoEmail
+        );
+        return postarNoProvedor(enderecoDeEnvioDeEmail($provedor['url']), null, $pedido['corpo'], 'e-mail', $pedido['cabecalhos']);
     }
 
     $remetenteSmtp = getenv('SMTP_REMETENTE');
@@ -278,6 +316,9 @@ function enviarEmailDetalhado(
     if ($responderPara !== null && $responderPara !== '') {
         $cabecalhos[] = 'Reply-To: ' . $responderPara;
     }
+    foreach ($cabecalhosDoEmail as $nome => $valor) {
+        $cabecalhos[] = $nome . ': ' . str_replace(["\r", "\n"], '', (string) $valor);
+    }
     if (!@mail($destino, $assunto, $texto, implode("\r\n", $cabecalhos))) {
         error_log('[BioFrequenciaApi] Falha ao enviar e-mail.');
         return [ENVIO_FALHOU, 'e-mail: o servidor de e-mail (mail) recusou o envio.'];
@@ -288,4 +329,24 @@ function enviarEmailDetalhado(
 /** Como enviarEmailDetalhado, só com o resultado (e-mails da conta: confirmação, senha nova). */
 function enviarEmail(string $destino, string $assunto, string $texto, ?string $html = null, ?string $chaveDeIdempotencia = null): string {
     return enviarEmailDetalhado($destino, $assunto, $texto, $html, $chaveDeIdempotencia)[0];
+}
+
+/**
+ * Um aviso às famílias pela conta de e-mail dos avisos do BioFrequência
+ * (provedorHttpDeEmail(true)), com o nome "<Escola> via BioFrequência" no
+ * remetente, a resposta indo para o e-mail da escola e, se vier, o
+ * List-Unsubscribe ($cabecalhosDoEmail, helpers/descadastroEmail.php).
+ *
+ * @return array{0: string, 1: ?string} [ENVIO_*, motivo da falha]
+ */
+function enviarEmailDeAviso(
+    string $destino, string $assunto, string $texto, string $html, string $nomeDoRemetente,
+    ?string $chaveDeIdempotencia = null, ?string $responderPara = null, array $cabecalhosDoEmail = []
+): array {
+    $provedor = provedorHttpDeEmail(true);
+    if ($provedor !== null) {
+        $endereco = partesDoRemetente($provedor['remetente'])['email'] ?? $provedor['remetente'];
+        $provedor['remetente'] = remetenteFormatado($nomeDoRemetente, $endereco);
+    }
+    return enviarEmailDetalhado($destino, $assunto, $texto, $html, $chaveDeIdempotencia, $responderPara, $provedor, $cabecalhosDoEmail);
 }

@@ -20,7 +20,7 @@ require_once __DIR__ . '/tempo.php';
  *
  * Com a cobrança ligada, o resumo é do plano Pro: as escolas sem envio
  * automático (helpers/plano.php) ficam de fora - o resumo não vira dezenas
- * de links para a coordenação mandar um a um.
+ * de avisos pendentes para a coordenação enviar um a um.
  */
 
 /**
@@ -112,17 +112,17 @@ function alunosParaResumo(PDO $conexao, int $idEscola, string $inicio, string $f
  *
  * @return array{enviados: int, na_fila: int, falhas: int, repetidos: int, sem_contato: int}
  */
-function enviarResumoDoAluno(PDO $conexao, array $aluno, array $escola, array $periodo, string $frequencia): array {
+function enviarResumoDoAluno(PDO $conexao, array $aluno, array $escola, array $periodo): array {
     $resumo = ['enviados' => 0, 'na_fila' => 0, 'falhas' => 0, 'repetidos' => 0, 'sem_contato' => 0];
     $responsaveis = responsaveisDoAluno($conexao, $aluno['id_aluno']);
     if (empty($responsaveis)) {
         return $resumo;
     }
     $mensagem = comAssinaturaDaEscola(
-        mensagemDoResumo($escola['nome'], $aluno['nome_aluno'], $periodo['rotulo'], $aluno['atrasos'], $aluno['saidas']),
+        mensagemDoResumo($escola['nome'], nomeParaExibicao($aluno['nome_aluno']), $periodo['rotulo'], $aluno['atrasos'], $aluno['saidas']),
         $escola
     );
-    $assunto = ($frequencia === 'mensal' ? 'Resumo do mês' : 'Resumo da semana') . " - {$aluno['nome_aluno']}";
+    $assunto = assuntoDoAviso($escola['nome'], $aluno['nome_aluno']);
     $chave = "resumo-{$periodo['chave']}-aluno-{$aluno['id_aluno']}";
 
     $insert = $conexao->prepare("
@@ -197,7 +197,7 @@ function rodarResumoPeriodico(PDO $conexao, string $hojeLocal): array {
         foreach ($alunos as $aluno) {
             $escola = escolaParaAviso($conexao, $idEscola, (int) $aluno['id_aluno']);
             try {
-                $resultado = enviarResumoDoAluno($conexao, $aluno, $escola, $periodo, $config['resumo_periodico']);
+                $resultado = enviarResumoDoAluno($conexao, $aluno, $escola, $periodo);
             } catch (PDOException $erro) {
                 error_log('[BioFrequenciaApi] Resumo não enviado: ' . $erro->getMessage());
                 continue;

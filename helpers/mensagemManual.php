@@ -4,7 +4,9 @@
  * mensagem" (notificacao/contatos.php, previa.php e enviar.php): escolher
  * o aluno, os responsáveis e os canais (WhatsApp, e-mail), escrever ou
  * usar um modelo, ver a prévia e enviar. A entrega é a mesma dos avisos
- * automáticos (entregarMensagem, helpers/avisos.php).
+ * automáticos (entregarMensagem, helpers/avisos.php): pelo número e pelo
+ * e-mail do BioFrequência, em qualquer plano - quem escreve e clica
+ * "Enviar" é a própria equipe.
  *
  * Sem duplicados: a tela gera uma chave por mensagem (chave_envio). O
  * envio grava as linhas ANTES de mandar (com a chave, única por
@@ -110,10 +112,10 @@ function contatoDoCanal(array $responsavel, string $canal): ?string {
 
 /**
  * A prévia (e o que o envio vai gravar), sem banco: para cada destino, a
- * mensagem montada para aquele responsável, o contato e como ela sai -
- * 'automatico' (pelo provedor), 'link' (WhatsApp sem envio automático: a
- * coordenação manda pelo link wa.me) ou 'fila' (e-mail sem envio
- * automático: fica pendente, com o link mailto: para mandar por fora).
+ * mensagem montada para aquele responsável, o contato, o rodapé que o
+ * envio acrescenta e como ela sai ('saida') - 'biofrequencia' (pelo canal do
+ * BioFrequência) ou 'indisponivel' (o canal ainda não está configurado:
+ * fica pendente em Notificações).
  *
  * @param array $aluno       ['nome', 'turma']
  * @param array $responsaveis id => ['nome_responsavel', 'telefone_responsavel', 'email_responsavel', 'parentesco'] (só os do aluno)
@@ -149,16 +151,20 @@ function montarEnvios(array $aluno, array $responsaveis, array $destinos, string
             'parentesco' => $responsavel['parentesco'] ?? null,
             'canal' => $canal,
             'contato' => $contato,
-            'assunto' => $canal === 'email' ? mb_substr("{$escola}: mensagem sobre {$aluno['nome']}", 0, 150) : null,
+            'assunto' => $canal === 'email' ? assuntoDoAviso($escola, $aluno['nome']) : null,
             'mensagem' => comAssinaturaDaEscola(montarMensagem($texto, [
                 'responsavel' => primeiroNomeDoResponsavel($responsavel['nome_responsavel']),
-                'aluno' => $aluno['nome'],
+                'aluno' => nomeParaExibicao($aluno['nome']),
                 'turma' => $aluno['turma'],
                 'escola' => $escola,
                 'data' => dataBr($hojeLocal),
             ]), $dadosEscola),
             'responder_para' => $canal === 'email' ? $dadosEscola['email'] : null,
-            'como' => $provedores[$canal] ? 'automatico' : ($canal === 'whatsapp' ? 'link' : 'fila'),
+            'rodape' => $canal === 'whatsapp' ? rodapeDoWhatsapp($escola)
+                : rodapeDoEmail($escola, $dadosEscola['email'] !== null, urlPublicaDaApi() !== null ? '(link para descadastrar)' : null),
+            // 'como' mantém os valores que o desktop e o tablet já publicados entendem.
+            'como' => $provedores[$canal] ? 'automatico' : 'fila',
+            'saida' => $provedores[$canal] ? 'biofrequencia' : 'indisponivel',
         ];
     }
     if ($envios === [] && $erros === []) {
@@ -167,14 +173,14 @@ function montarEnvios(array $aluno, array $responsaveis, array $destinos, string
     return ['envios' => $envios, 'erros' => array_values(array_unique($erros))];
 }
 
-/** "Mensagem enviada a 2 contatos; 1 ficou com o link do WhatsApp para você mandar." */
+/** "Mensagem: 1 enviada, 1 pendente (canal ainda não disponível)." */
 function mensagemDoEnvio(array $resumo): string {
     $partes = [];
     if ($resumo['enviadas'] > 0) {
         $partes[] = $resumo['enviadas'] === 1 ? '1 enviada' : "{$resumo['enviadas']} enviadas";
     }
     if ($resumo['pendentes'] > 0) {
-        $partes[] = $resumo['pendentes'] === 1 ? '1 para mandar pelo link (sem envio automático)' : "{$resumo['pendentes']} para mandar pelo link (sem envio automático)";
+        $partes[] = $resumo['pendentes'] === 1 ? '1 pendente (canal ainda não disponível)' : "{$resumo['pendentes']} pendentes (canal ainda não disponível)";
     }
     if ($resumo['erros'] > 0) {
         $partes[] = $resumo['erros'] === 1 ? '1 com erro no envio' : "{$resumo['erros']} com erro no envio";
@@ -271,7 +277,7 @@ function registrarEEntregar(PDO $conexao, int $idAluno, int $idCoordenacao, stri
         if (!$linha['repetido']) {
             [$resultado, $conteudo, $motivo, $remetente] = entregarMensagem(
                 $linha['canal'], $responsaveis[$linha['id_responsavel']], (string) $linha['assunto'], $linha['mensagem'],
-                'biofrequencia-notificacao-' . $linha['id_notificacao'], $escola
+                'biofrequencia-notificacao-' . $linha['id_notificacao'], $escola, true
             );
             $statusBanco = statusPorResultadoEnvio($resultado);
             $linha['erro'] = $resultado === ENVIO_FALHOU ? $motivo : null;
@@ -298,12 +304,6 @@ function registrarEEntregar(PDO $conexao, int $idAluno, int $idCoordenacao, stri
             // Por que falhou (o que o provedor respondeu, sem contato nem texto).
             'erro' => $linha['erro'] ?? null,
             'repetido' => $linha['repetido'],
-            // Sem envio automático: o link pronto para a coordenação mandar
-            // (wa.me no WhatsApp, mailto: no e-mail).
-            'link' => $linha['status'] === 'pendente'
-                ? linkManualDaNotificacao($linha['canal'], 'pendente', (string) $linha['conteudo'],
-                    $linha['canal'] === 'whatsapp' ? $linha['contato'] : null, $linha['canal'] === 'email' ? $linha['contato'] : null, $linha['assunto'])
-                : null,
         ];
     }
     return ['resultados' => $resultados, 'resumo' => $resumo];

@@ -37,6 +37,42 @@ function telefoneValido(?string $telefone): bool {
     return strlen($digitos) === 10 || strlen($digitos) === 11;
 }
 
+/** Mensagem do CPF recusado: falta número ou os dígitos verificadores não conferem. */
+function mensagemCpfInvalido(?string $cpf): string {
+    return strlen(preg_replace('/\D/', '', (string) $cpf)) !== 11
+        ? "Informe os 11 números do CPF."
+        : "CPF inválido: confira os números.";
+}
+
+/**
+ * CPF mascarado para as listas ("***.***.278-**"): o número inteiro só
+ * aparece para a gestão, pelo responsavel/revelarCpf.php, que registra
+ * cada consulta. Clientes antigos (desktop) mostram o texto como veio.
+ */
+function mascararCpf(?string $cpf): ?string {
+    $digitos = preg_replace('/\D/', '', (string) $cpf);
+    if ($digitos === '') return null;
+    if (strlen($digitos) !== 11) return '***';
+    return '***.***.' . substr($digitos, 6, 3) . '-**';
+}
+
+/** Celular com DDD: 11 dígitos e o primeiro depois do DDD é 9 - o WhatsApp precisa de celular. */
+function celularValido(?string $telefone): bool {
+    $digitos = preg_replace('/\D/', '', (string) $telefone);
+    return strlen($digitos) === 11 && $digitos[0] !== '0' && $digitos[2] === '9';
+}
+
+/** O canal escolhido tem o contato de que precisa? null quando sim. */
+function erroDoCanalResponsavel(string $canal, ?string $telefone, ?string $email): ?string {
+    if ($canal !== 'email' && !celularValido($telefone)) {
+        return "Para contato por WhatsApp, informe um celular com DDD (11 números, começando com 9 depois do DDD).";
+    }
+    if ($canal !== 'whatsapp' && !campoPreenchido($email)) {
+        return "Para receber os avisos por email, informe o email do responsável.";
+    }
+    return null;
+}
+
 function somenteDigitos(string $valor): string {
     return preg_replace('/\D/', '', $valor);
 }
@@ -53,6 +89,19 @@ function normalizarGeneroResponsavel($genero): ?string {
     $genero = trim($genero);
     if ($genero === 'Outro') return 'Indefinido';
     return in_array($genero, GENEROS_RESPONSAVEL, true) ? $genero : null;
+}
+
+/**
+ * Gênero é opcional (nenhum aviso, relatório ou app usa): ausente ou vazio
+ * vira NULL. Clientes antigos continuam mandando um dos valores aceitos.
+ * Devolve [gênero ou null, mensagem de erro ou null].
+ */
+function lerGeneroResponsavel($valor): array {
+    if ($valor === null || (is_string($valor) && trim($valor) === '')) {
+        return [null, null];
+    }
+    $genero = normalizarGeneroResponsavel($valor);
+    return $genero === null ? [null, "Informe um gênero válido (ou deixe em branco)."] : [$genero, null];
 }
 
 /** Por onde o responsável prefere receber os avisos (migração 008). */

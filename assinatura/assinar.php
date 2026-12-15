@@ -20,7 +20,7 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * plano no ciclo, a forma de pagamento escolhida pela escola na página do
  * Asaas (Pix, boleto ou cartão) e o split do sócio. A primeira cobrança
  * vence em DIAS_ATE_PRIMEIRO_VENCIMENTO dias; o Pro passa a valer quando
- * ela for paga. Mudar de ciclo depois: cancelar e assinar de novo.
+ * ela for paga. Mudar de ciclo depois: trocarCiclo.php.
  *
  * Erros (dados.codigo): 403 somente_gestao, 409 cobranca_desligada,
  * 409 assinatura_existente (use trocarPlano.php), 409 operacao_em_andamento,

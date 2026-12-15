@@ -12,8 +12,8 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * A gestão troca o plano da assinatura: { plano: "basico"|"pro" }
  *   -> { ...a situação de assinatura/situacao.php }
  *
- * A troca mantém o ciclo (mensal ou anual): mudar de ciclo é cancelar e
- * assinar de novo (409 troca_de_ciclo se o pedido trouxer outro "ciclo").
+ * A troca mantém o ciclo (mensal ou anual): mudar de ciclo é com
+ * trocarCiclo.php (409 troca_de_ciclo se o pedido trouxer outro "ciclo").
  * O valor novo, no ciclo da assinatura, vale para as cobranças em aberto e
  * as próximas (updatePendingPayments); não há cobrança proporcional.
  *  - Básico -> Pro: o Pro começa quando a cobrança com o valor do Pro for
@@ -46,7 +46,7 @@ if (!temAssinaturaViva($assinatura)) {
 $ciclo = $assinatura['ciclo'] ?? 'mensal';
 if (isset($dados['ciclo']) && $dados['ciclo'] !== $ciclo) {
     falharComAssinaturaTravada($conexao, $idEscola, 'A troca de plano mantém a forma de cobrança (' . mb_strtolower(CICLOS[$ciclo]['nome'])
-        . '). Para mudar entre mensal e anual, cancele a assinatura e assine de novo.', 409, ['codigo' => 'troca_de_ciclo']);
+        . '). Para mudar entre mensal e anual, use a troca de forma de cobrança.', 409, ['codigo' => 'troca_de_ciclo']);
 }
 $pendente = $assinatura['plano_pendente'];
 $antesDoPrimeiroPagamento = $assinatura['situacao'] === 'aguardando_pagamento';

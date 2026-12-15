@@ -33,8 +33,13 @@ x-variaveis: &variaveis
   EMAIL_API_URL: http://provedores-falsos:8099/email
   EMAIL_API_TOKEN: token-email-somente-teste
   EMAIL_REMETENTE: BioFrequência <nao-responda@biofrequencia.test>
-  # Canais próprios das escolas (Brevo, Resend, Meta) no provedor falso.
-  PROVEDORES_FALSOS_URL: http://provedores-falsos:8099/provedor
+  # Conta de e-mail só dos avisos às famílias (a EMAIL_* fica para a conta e o sistema).
+  EMAIL_AVISOS_REMETENTE: Avisos BioFrequência <avisos@biofrequencia.test>
+  # Endereço público da API nos links "não receber mais" dos e-mails (só o token importa nos testes).
+  API_URL_PUBLICA: https://api-teste.example
+  # Webhook do WhatsApp (o "SAIR" dos responsáveis): valores só de teste.
+  WHATSAPP_WEBHOOK_VERIFY_TOKEN: verificacao-webhook-somente-teste
+  WHATSAPP_APP_SECRET: segredo-do-app-meta-somente-teste
   # equipe2 não tem conta: os testes conferem que ninguém vira equipe do
   # sistema trocando o próprio e-mail para ele sem confirmar.
   ADMIN_EMAILS: admin@escola.test,equipe2@escola.test
@@ -117,6 +122,8 @@ services:
       DIAS_DE_TESTE: "14"
       # Com a cobrança ligada, FAMILIA_ATIVA não vale: o app da família é só do Pro.
       FAMILIA_ATIVA: "1"
+      # Aceite dos documentos legais obrigatório (seção "LGPD" dos testes).
+      TERMOS_ATIVOS: "1"
     healthcheck:
       test: ["CMD", "php", "-r", "exit(str_contains((string) @file_get_contents('http://127.0.0.1:8080/health.php'), '\"sucesso\":true') ? 0 : 1);"]
       interval: 2s

@@ -5,6 +5,7 @@ require_once __DIR__ . '/../database/conexao.php';
 require_once __DIR__ . '/../helpers/resposta.php';
 require_once __DIR__ . '/../helpers/tempo.php';
 require_once __DIR__ . '/../helpers/resumoPeriodico.php';
+require_once __DIR__ . '/../helpers/assistenteIa.php';
 
 /**
  * Resumo periódico às famílias (ver helpers/resumoPeriodico.php). Chamado
@@ -16,6 +17,9 @@ require_once __DIR__ . '/../helpers/resumoPeriodico.php';
  *
  * escolas_sem_plano: com a cobrança ligada, as escolas do dia que ficaram
  * de fora por não terem o plano Pro.
+ *
+ * Aproveita a passada diária para apagar as conversas com o assistente que
+ * passaram dos 30 dias (conversas_ia_apagadas).
  *
  * O dia é sempre o de hoje no fuso da escola: quem tem a chave não
  * consegue mandar o resumo de outro período. Só nos testes (variável
@@ -43,6 +47,7 @@ if (getenv('AGENDADOR_ACEITA_DATA') === '1') {
 
 try {
     $resultado = rodarResumoPeriodico($conexao, $hoje);
+    $resultado['conversas_ia_apagadas'] = apagarConversasVencidasIa($conexao);
 } catch (PDOException $erro) {
     enviarErro("Erro no servidor ao montar o resumo.", 500, $erro);
 }

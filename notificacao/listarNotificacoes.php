@@ -29,13 +29,13 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * ('manual', com confirmado_por e confirmado_em). Antes as duas viravam
  * "enviada" e a tela não tinha como saber qual foi.
  *
- * Desde a migração 015: remetente_envio (por onde saiu: o e-mail ou o número
- * da própria escola, o remetente do sistema ou "sistema" no WhatsApp).
+ * Desde a migração 015: remetente_envio (por onde saiu: o e-mail dos avisos
+ * ou "sistema" no WhatsApp do BioFrequência).
  *
- * link: para a mensagem que não saiu sozinha (pendente ou com erro), o
- * link para a coordenação mandar por fora - wa.me no WhatsApp, mailto: no
- * e-mail (com o assunto e o texto). null quando já foi enviada ou falta o
- * contato.
+ * Desde a migração 026: envio_manual_por e envio_manual_em - quem da escola
+ * clicou "Enviar" (ou "Tentar de novo") e quando (notificacao/reenviar.php).
+ * mensagem: sempre o texto (avisos antigos gravados como link wa.me saem
+ * como o texto do link).
  *
  * Desde a migração 018 o responsável é o cadastro desta escola: nunca sai
  * aqui o de outra. O que ficou sem aluno não tem mais telefone nem e-mail
@@ -82,6 +82,7 @@ try {
         LEFT JOIN tb_responsavel r ON r.id_responsavel = n.id_responsavel AND r.id_escola = s.id_escola
         LEFT JOIN tb_coordenacao c ON c.id_coordenacao = n.id_coordenacao
         LEFT JOIN tb_coordenacao cf ON cf.id_coordenacao = n.confirmado_por
+        LEFT JOIN tb_coordenacao cm ON cm.id_coordenacao = n.envio_manual_por
         $where
     ";
 
@@ -94,7 +95,8 @@ try {
                COALESCE(r.telefone_responsavel, '') AS telefone_responsavel, r.email_responsavel, n.mensagem, n.status_notificacao,
                n.data_envio_notificacao, n.canal, n.nivel_alerta, n.tipo_aviso,
                n.criado_em, n.assunto, n.id_coordenacao, c.nome_coordenacao AS enviado_por,
-               n.erro_envio, n.confirmado_em, cf.nome_coordenacao AS confirmado_por, n.remetente_envio
+               n.erro_envio, n.confirmado_em, cf.nome_coordenacao AS confirmado_por, n.remetente_envio,
+               cm.nome_coordenacao AS envio_manual_por, n.envio_manual_em
         $de
         ORDER BY COALESCE(n.criado_em, n.data_envio_notificacao) DESC NULLS LAST, n.id_notificacao DESC
         LIMIT ? OFFSET ?
@@ -111,8 +113,7 @@ try {
         $n['nivel_alerta'] = $n['nivel_alerta'] !== null ? (int) $n['nivel_alerta'] : null;
         $n['id_coordenacao'] = $n['id_coordenacao'] !== null ? (int) $n['id_coordenacao'] : null;
         $n['forma_envio'] = $n['status_notificacao'] !== 'enviada' ? null : ($n['confirmado_em'] !== null ? 'manual' : 'sistema');
-        $n['link'] = linkManualDaNotificacao((string) $n['canal'], $n['status_notificacao'], (string) $n['mensagem'],
-            $n['telefone_responsavel'], $n['email_responsavel'], $n['assunto']);
+        $n['mensagem'] = textoDaMensagemGravada((string) $n['mensagem']);
         return $n;
     }, $stmt->fetchAll(PDO::FETCH_ASSOC));
 

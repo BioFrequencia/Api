@@ -4,7 +4,7 @@ Cada **escola** tem um plano, e **os dois são pagos**:
 
 | Plano | Mensal | Anual | O que tem |
 | --- | --- | --- | --- |
-| Básico | R$ 300,00 | R$ 3.000,00 | O sistema completo pelo site e pelo tablet. Os avisos às famílias ficam prontos em Notificações e a equipe envia com um clique: link `wa.me` para o WhatsApp e link `mailto:` para o e-mail. **Até 5 contas ativas** na equipe (gestão + coordenação). |
+| Básico | R$ 300,00 | R$ 3.000,00 | O sistema completo pelo site e pelo tablet. Os avisos às famílias ficam prontos em Notificações e saem pelo WhatsApp e pelo e-mail do BioFrequência quando a equipe clica em "Enviar" (fica registrado quem enviou e quando). **Até 5 contas ativas** na equipe (gestão + coordenação). |
 | Pro | R$ 450,00 | R$ 4.500,00 | Tudo do Básico **e** o envio automático por e-mail e WhatsApp (cada registro, alertas, resumo semanal/mensal às famílias, mensagens da coordenação), o **software desktop para Windows**, o **Assistente com IA para relatórios** (`docs/IA.md`) e **até 15 contas ativas**. |
 
 Preços, textos, recursos e limites ficam em `PLANOS` (`helpers/plano.php`);
@@ -13,8 +13,7 @@ Preços, textos, recursos e limites ficam em `PLANOS` (`helpers/plano.php`);
 `textos`, `recursos` (`envio_automatico`, `software_desktop`, `assistente_ia`). Site e
 desktop montam a tela a partir daí.
 
-O Básico nunca manda nada sozinho, nem com o canal próprio da escola
-configurado: a decisão fica na API (`entregarMensagem` em
+O Básico nunca manda aviso automático sozinho: a decisão fica na API (`entregarMensagem` em
 `helpers/avisos.php`, que confere o plano no banco de novo, e
 `rodarResumoPeriodico`), não na tela.
 
@@ -63,7 +62,7 @@ bloqueado. Continuam abertos para a escola bloqueada só:
 - `conta/perfil.php`, `atualizarPerfil.php`, `alterarSenha.php`, `sair.php`,
   `renovarSessao.php`, `sessoes.php`, `encerrarSessao.php`,
   `preferencias.php`, `salvarPreferencias.php`;
-- `assinatura/situacao.php`, `assinar.php`, `trocarPlano.php`, `cancelar.php`;
+- `assinatura/situacao.php`, `assinar.php`, `trocarPlano.php`, `trocarCiclo.php`, `cancelar.php`;
 - `suporte/abrirChamado.php`, `listarChamados.php`;
 - `admin/*` (só a equipe do sistema).
 
@@ -104,8 +103,13 @@ liberado se nada for pago; null sem data), `em_teste`, `teste_ate` (o
 - **Troca de plano** (mantém o ciclo; o PUT nunca leva `split`): para o Pro,
   vale quando a cobrança com o valor novo for paga; para o Básico, o Pro
   continua até o fim do período já pago. Na **anual**, as duas direções
-  ficam pendentes até a renovação (`plano_pendente`). Mudar entre mensal e
-  anual é cancelar e assinar de novo (409 `troca_de_ciclo`).
+  ficam pendentes até a renovação (`plano_pendente`). `trocarPlano.php`
+  recusa outro ciclo (409 `troca_de_ciclo`).
+- **Troca entre mensal e anual** (`assinatura/trocarCiclo.php`, `{ ciclo }`):
+  `PUT /subscriptions/{id}` com `cycle`, `value` (o plano no ciclo novo) e
+  `updatePendingPayments`, sem `split`. Vale a partir da próxima cobrança,
+  sem cobrança proporcional; o período já pago não muda. Recusada com a
+  cobrança em atraso (409 `pagamento_em_atraso`).
 - **Limite de contas:** aprovar ou reativar uma conta além do limite do
   plano efetivo dá 409 `limite_de_contas` (`dados.limite`, `dados.em_uso`).
   Nenhuma conta é desativada ao voltar para o Básico: só não entram novas.

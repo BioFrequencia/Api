@@ -6,6 +6,7 @@ require_once __DIR__ . '/../helpers/resposta.php';
 require_once __DIR__ . '/../helpers/perfil.php';
 require_once __DIR__ . '/../helpers/escola.php';
 require_once __DIR__ . '/../helpers/plano.php';
+require_once __DIR__ . '/../helpers/documentosLegais.php';
 require_once __DIR__ . '/../Authentication/Authentication.php';
 
 /**
@@ -19,6 +20,8 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *     acesso: "liberado"|"bloqueado", motivo_acesso, mensagem_acesso,
  *     acesso_ate, em_teste, teste_ate, dias_restantes_teste,
  *     em_carencia, carencia_ate, link_pagamento, pode_gerenciar }
+ * termos_ativos / aceites_pendentes: os documentos legais que faltam
+ * aceitar (helpers/documentosLegais.php; vazio com TERMOS_ATIVOS desligado).
  * Com acesso "bloqueado", os outros endpoints da escola respondem 403
  * "assinatura_necessaria" (helpers/acesso.php); este continua aberto,
  * também para o software desktop fora do Pro (software_desktop false).
@@ -53,6 +56,8 @@ try {
         'link_pagamento' => $plano['link_pagamento'],
         'pode_gerenciar' => $gestao,
     ];
+    $perfil['termos_ativos'] = termosAtivos();
+    $perfil['aceites_pendentes'] = pendenciasDeAceite($conexao, $idCoordenacao, (string) $perfil['papel']);
     enviarSucesso("Dados da conta.", $perfil);
 } catch (PDOException $erro) {
     enviarErro("Erro no servidor ao carregar a conta.", 500, $erro);

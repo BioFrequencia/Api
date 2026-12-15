@@ -16,6 +16,8 @@ require_once __DIR__ . '/contatoResponsavel.php';
 
 const ASSUNTO_TESTE_ENVIO = 'Teste de envio - BioFrequência';
 const TEXTO_TESTE_ENVIO = 'Mensagem de teste do BioFrequência, pedida pela equipe do sistema para conferir o envio automático aos responsáveis. Nenhuma ação é necessária.';
+/** O teste sai como um aviso de uma escola fictícia: mesmo remetente, modelo e rodapé dos avisos reais. */
+const ESCOLA_DO_TESTE_ENVIO = 'Escola de teste';
 
 /** O destino digitado, já no formato do canal (e-mail; WhatsApp com 55 e DDD), ou null se não serve. Função pura. */
 function destinoDoTeste(string $canal, string $destino): ?string {
@@ -36,9 +38,12 @@ function destinoDoTeste(string $canal, string $destino): ?string {
  */
 function enviarMensagemDeTeste(string $canal, string $destino): array {
     if ($canal === 'email') {
-        return enviarEmailDetalhado($destino, ASSUNTO_TESTE_ENVIO, TEXTO_TESTE_ENVIO);
+        $conteudo = emailDoAviso(ESCOLA_DO_TESTE_ENVIO, TEXTO_TESTE_ENVIO, false);
+        return enviarEmailDeAviso(
+            $destino, ASSUNTO_TESTE_ENVIO, $conteudo['texto'], $conteudo['html'], escolaViaBioFrequencia(ESCOLA_DO_TESTE_ENVIO)
+        );
     }
-    return enviarWhatsappResponsavel($destino, TEXTO_TESTE_ENVIO);
+    return enviarWhatsappResponsavel($destino, comRodapeDoWhatsapp(TEXTO_TESTE_ENVIO, ESCOLA_DO_TESTE_ENVIO));
 }
 
 /** O que a tela mostra para cada resultado. Função pura. */
@@ -47,7 +52,7 @@ function mensagemDoResultadoDoTeste(string $canal, string $resultado, ?string $m
     return match ($resultado) {
         ENVIO_OK => "O provedor de $nome aceitou a mensagem de teste. Confira se ela chegou: aceitar ainda não garante a entrega.",
         ENVIO_SEM_PROVEDOR => $canal === 'email'
-            ? 'Nenhum provedor de e-mail configurado na Render (EMAIL_API_URL, EMAIL_API_TOKEN e EMAIL_REMETENTE): nada foi enviado.'
+            ? 'Nenhum provedor de e-mail configurado na Render (EMAIL_AVISOS_* ou EMAIL_API_URL, EMAIL_API_TOKEN e EMAIL_REMETENTE): nada foi enviado.'
             : 'Nenhum provedor de WhatsApp configurado na Render (WHATSAPP_API_URL e WHATSAPP_TOKEN): nada foi enviado.',
         default => $motivo !== null && $motivo !== '' ? $motivo : "O provedor de $nome recusou a mensagem de teste.",
     };

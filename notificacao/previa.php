@@ -13,7 +13,11 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *
  *   { id_aluno, mensagem, destinos: [{id_responsavel, canal: "whatsapp"|"email"}] }
  *   -> { envios: [{id_responsavel, nome, parentesco, canal, contato, assunto, mensagem,
- *                  como: "automatico"|"link"|"fila"}] }
+ *                  rodape, como: "biofrequencia"|"indisponivel"}] }
+ *
+ * rodape: o que o envio acrescenta no fim (quem enviou, como responder e,
+ * no WhatsApp, o SAIR). indisponivel: o canal do BioFrequência ainda não
+ * está configurado - a mensagem fica pendente.
  */
 $idCoordenacao = autenticar();
 $idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
@@ -41,7 +45,7 @@ try {
 if ($aluno === null) {
     enviarErro("Aluno não encontrado nesta escola.", 404);
 }
-$montado = montarEnvios($aluno, $aluno['responsaveis'], $destinos, $texto, $escola, hojeNaEscola(), provedoresConfigurados($escola));
+$montado = montarEnvios($aluno, $aluno['responsaveis'], $destinos, $texto, $escola, hojeNaEscola(), provedoresConfigurados());
 if ($montado['erros'] !== []) {
     enviarErro(implode(' ', $montado['erros']), 422, null, ['erros' => $montado['erros']]);
 }

@@ -4,6 +4,8 @@ require_once __DIR__ . '/../helpers/cors.php';
 require_once __DIR__ . '/../database/conexao.php';
 require_once __DIR__ . '/../helpers/resposta.php';
 require_once __DIR__ . '/../helpers/escola.php';
+require_once __DIR__ . '/../helpers/validacao.php';
+require_once __DIR__ . '/../helpers/validacaoResponsavel.php';
 require_once __DIR__ . '/../Authentication/Authentication.php';
 
 /**
@@ -16,6 +18,10 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  * Antes a tela de Responsáveis do site carregava a lista de alunos e
  * depois chamava listarResponsaveis.php uma vez por aluno, em sequência:
  * com 200 alunos eram 200 idas ao servidor.
+ *
+ * O CPF vem mascarado ("***.***.278-**"); a gestão vê o número inteiro
+ * pelo revelarCpf.php. A busca por CPF só acha com os 11 números, para a
+ * busca não servir para descobrir um CPF aos poucos.
  */
 $idCoordenacao = autenticar();
 $idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
@@ -44,7 +50,8 @@ try {
         $responsaveis[$id] ??= [
             "id_responsavel"       => $id,
             "nome_responsavel"     => $linha['nome_responsavel'],
-            "cpf_responsavel"      => $linha['cpf_responsavel'],
+            "cpf_responsavel"      => mascararCpf($linha['cpf_responsavel']),
+            "cpf_digitos"          => (string) $linha['cpf_responsavel'],
             "telefone_responsavel" => $linha['telefone_responsavel'],
             "email_responsavel"    => $linha['email_responsavel'],
             "genero_responsavel"   => $linha['genero_responsavel'],
@@ -64,10 +71,14 @@ try {
         $responsaveis = array_filter($responsaveis, function ($r) use ($busca, $buscaDigitos) {
             $nomes = mb_strtolower($r['nome_responsavel'] . ' ' . implode(' ', array_column($r['alunos'], 'nome_aluno')));
             return str_contains($nomes, $busca)
-                || ($buscaDigitos !== '' && (str_contains((string) $r['cpf_responsavel'], $buscaDigitos)
+                || ($buscaDigitos !== '' && ($r['cpf_digitos'] === $buscaDigitos
                     || str_contains((string) $r['telefone_responsavel'], $buscaDigitos)));
         });
     }
+    foreach ($responsaveis as &$r) {
+        unset($r['cpf_digitos']);
+    }
+    unset($r);
 
     $semResponsavel = $conexao->prepare("
         SELECT a.id_aluno, a.nome_aluno, s.id_sala, s.nome_sala

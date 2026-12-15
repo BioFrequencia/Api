@@ -14,10 +14,14 @@ require_once __DIR__ . '/../Authentication/Authentication.php';
  *
  *   { verificar_dominio?: true }   consulta (só leitura) o domínio do
  *                                  remetente no Resend
- *   -> { email: {configurado, ...}, whatsapp: {...}, avisos: [...],
+ *   -> { email: {configurado, ...}, email_avisos: {configurado, separado, dominio_remetente},
+ *        whatsapp: {configurado, modelo, webhook}, avisos: [...],
  *        ultimos_30_dias: {canal: {enviadas, avisadas_por_fora, pendentes, erros, ultimo_erro, ultimo_erro_em}},
- *        canais_das_escolas: {canal: {escolas, verificadas, com_erro}},
  *        dominio?: {situacao, texto} }
+ *
+ * email: a conta de e-mail da conta e do sistema (EMAIL_*); email_avisos: a
+ * dos avisos às famílias (EMAIL_AVISOS_*, separado false quando ela cai na
+ * EMAIL_*).
  *
  * Nenhum valor de variável de ambiente sai daqui: só se está configurada.
  */
@@ -25,7 +29,8 @@ $idCoordenacao = autenticar();
 exigirAdministrador($conexao, $idCoordenacao);
 $dados = json_decode(file_get_contents("php://input"), true) ?? [];
 
-$nomes = ['EMAIL_API_URL', 'EMAIL_API_TOKEN', 'EMAIL_REMETENTE', 'SMTP_REMETENTE', 'WHATSAPP_API_URL', 'WHATSAPP_TOKEN', 'WHATSAPP_TEMPLATE', 'PROVEDORES_FALSOS_URL'];
+$nomes = ['EMAIL_API_URL', 'EMAIL_API_TOKEN', 'EMAIL_REMETENTE', 'SMTP_REMETENTE', 'WHATSAPP_API_URL', 'WHATSAPP_TOKEN', 'WHATSAPP_TEMPLATE',
+    'EMAIL_AVISOS_API_URL', 'EMAIL_AVISOS_API_TOKEN', 'EMAIL_AVISOS_REMETENTE', 'WHATSAPP_WEBHOOK_VERIFY_TOKEN', 'WHATSAPP_APP_SECRET'];
 $ambiente = [];
 foreach ($nomes as $nome) {
     $ambiente[$nome] = (string) getenv($nome);
@@ -64,14 +69,6 @@ try {
             'ultimo_erro_em' => $erro['quando'] ?? null,
         ];
     }
-    // Escolas com canal próprio (migração 015): quantas, conferidas e com erro.
-    $canaisDasEscolas = ['email' => ['escolas' => 0, 'verificadas' => 0, 'com_erro' => 0], 'whatsapp' => ['escolas' => 0, 'verificadas' => 0, 'com_erro' => 0]];
-    foreach ($conexao->query("
-        SELECT canal, COUNT(*) AS escolas, COUNT(verificado_em) AS verificadas, COUNT(ultimo_erro) AS com_erro
-        FROM tb_canal_envio GROUP BY canal
-    ")->fetchAll(PDO::FETCH_ASSOC) as $linha) {
-        $canaisDasEscolas[$linha['canal']] = array_map('intval', array_diff_key($linha, ['canal' => true]));
-    }
 } catch (PDOException $erro) {
     enviarErro("Erro no servidor ao montar o diagnóstico do envio.", 500, $erro);
 }
@@ -82,13 +79,19 @@ $resposta = [
         'provedor'    => $tem('EMAIL_API_URL') ? (parse_url($ambiente['EMAIL_API_URL'], PHP_URL_HOST) ?: 'endereço inválido') : ($tem('SMTP_REMETENTE') ? 'mail() do servidor' : null),
         'dominio_remetente' => dominioDoRemetente($ambiente['EMAIL_REMETENTE']),
     ],
+    'email_avisos' => [
+        'configurado' => emailConfigurado(true),
+        'separado' => $tem('EMAIL_AVISOS_API_URL') || $tem('EMAIL_AVISOS_API_TOKEN') || $tem('EMAIL_AVISOS_REMETENTE'),
+        'dominio_remetente' => dominioDoRemetente(provedorHttpDeEmail(true)['remetente'] ?? null),
+    ],
     'whatsapp' => [
         'configurado' => $tem('WHATSAPP_API_URL') && $tem('WHATSAPP_TOKEN'),
         'modelo'      => $tem('WHATSAPP_TEMPLATE'),
+        // O "SAIR" dos responsáveis só é recebido com os dois (notificacao/whatsappWebhook.php).
+        'webhook'     => $tem('WHATSAPP_WEBHOOK_VERIFY_TOKEN') && $tem('WHATSAPP_APP_SECRET'),
     ],
     'avisos' => avisosDaConfiguracaoDeEnvio($ambiente),
     'ultimos_30_dias' => $ultimos30,
-    'canais_das_escolas' => $canaisDasEscolas,
 ];
 if (($dados['verificar_dominio'] ?? false) === true) {
     $resposta['dominio'] = verificarDominioNoResend();

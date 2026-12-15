@@ -347,7 +347,8 @@ $pdo->exec("
              tb_saida_antecipada, tb_aviso_limite, tb_calendario_escola, tb_configuracao_escola, tb_catalogo_escolas,
              tb_verificacao_email, tb_auditoria_registro, tb_canal_envio, tb_matricula, tb_backup_nome_aluno,
              tb_contato_comercial, tb_assinatura, tb_evento_pagamento, tb_codigo_familia, tb_pedido_codigo_familia,
-             tb_sessao_familia, tb_uso_assistente_ia, tb_registro_offline
+             tb_sessao_familia, tb_uso_assistente_ia, tb_registro_offline, tb_log_acesso_dado, tb_conversa_assistente_ia,
+             tb_aceite_documento, tb_descadastro_email, tb_evento_consentimento_biometria, tb_pedido_titular
              RESTART IDENTITY CASCADE
 ");
 $pdo->exec("DELETE FROM tb_escola WHERE id_escola <> 1");
@@ -756,6 +757,57 @@ $r = post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respA, '
 verificar('editar com telefone inválido: 422', $r['status'] === 422, $r['texto']);
 post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respA, 'canal_preferido' => 'whatsapp'], $t1);
 
+
+secao('Responsáveis: CPF mascarado, revelado pela gestão, contato e gênero');
+$mascaraA = '***.***.' . substr($cpfA, 6, 3) . '-**';
+$r = post('responsavel/listarDaEscola.php', [], $t1);
+$porResponsavel = array_column($r['json']['dados']['responsaveis'] ?? [], null, 'id_responsavel');
+verificar('lista da escola: CPF mascarado', ($porResponsavel[$respA]['cpf_responsavel'] ?? '') === $mascaraA
+    && !str_contains($r['texto'], $cpfA), $r['texto']);
+$r = post('responsavel/listarResponsaveis.php', ['id_aluno' => $carla], $t1);
+verificar('responsáveis do aluno: CPF mascarado', ($r['json']['dados'][0]['cpf_responsavel'] ?? '') === $mascaraA && !str_contains($r['texto'], $cpfA), $r['texto']);
+$r = post('responsavel/listarDaEscola.php', ['busca' => substr($cpfA, 3, 6)], $t1);
+verificar('busca com pedaço do CPF não acha (não serve para descobrir o número)', !in_array($respA, array_column($r['json']['dados']['responsaveis'] ?? [], 'id_responsavel'), true), $r['texto']);
+$r = post('responsavel/listarDaEscola.php', ['busca' => $cpfA], $t1);
+verificar('busca com o CPF inteiro acha', in_array($respA, array_column($r['json']['dados']['responsaveis'] ?? [], 'id_responsavel'), true), $r['texto']);
+$logsAntes = (int) valor("SELECT COUNT(*) FROM tb_log_acesso_dado");
+$r = post('responsavel/revelarCpf.php', ['id_responsavel' => $respA], $t1);
+verificar('gestão revela o CPF inteiro', $r['status'] === 200 && ($r['json']['dados']['cpf_responsavel'] ?? '') === $cpfA, $r['texto']);
+verificar('...e a consulta fica registrada (quem, escola, dado, cadastro)', (int) valor("SELECT COUNT(*) FROM tb_log_acesso_dado") === $logsAntes + 1
+    && valor("SELECT id_escola || '|' || id_coordenacao || '|' || tipo_dado || '|' || tabela || '|' || id_registro FROM tb_log_acesso_dado ORDER BY id_log DESC LIMIT 1")
+        === "1|{$idCoord1}|cpf|tb_responsavel|{$respA}");
+$recusado = false;
+try { $pdo->exec("DELETE FROM tb_log_acesso_dado"); } catch (PDOException $e) { $recusado = true; }
+verificar('registro de acesso só aceita inclusões', $recusado);
+$r = post('responsavel/revelarCpf.php', ['id_responsavel' => $respA2], $t1);
+verificar('revelar CPF de responsável de outra escola: 404', $r['status'] === 404 && !str_contains($r['texto'], $cpfA), $r['texto']);
+sql("UPDATE tb_coordenacao SET papel = 'coordenador' WHERE id_coordenacao = ?", [$idCoord1]);
+$r = post('responsavel/revelarCpf.php', ['id_responsavel' => $respA], $t1);
+verificar('coordenação (sem ser gestão) não revela o CPF: 403, sem registro', $r['status'] === 403
+    && (int) valor("SELECT COUNT(*) FROM tb_log_acesso_dado") === $logsAntes + 1, $r['texto']);
+sql("UPDATE tb_coordenacao SET papel = 'gestor' WHERE id_coordenacao = ?", [$idCoord1]);
+$r = $addResp($t1, $carla, '529.982.247-24', '(11) 99999-0011');
+verificar('CPF com 11 números e dígito errado: mensagem que manda conferir', $r['status'] === 422
+    && ($r['json']['mensagem'] ?? '') === 'CPF inválido: confira os números.', $r['texto']);
+$r = $addResp($t1, $carla, '1111', '(11) 99999-0011');
+verificar('CPF curto: mensagem dos 11 números', $r['status'] === 422 && ($r['json']['mensagem'] ?? '') === 'Informe os 11 números do CPF.', $r['texto']);
+$r = $addResp($t1, $carla, gerarCpf(31), '(11) 3333-0031', 'Feminino');
+verificar('WhatsApp com telefone fixo: 422 que pede celular', $r['status'] === 422 && str_contains($r['json']['mensagem'] ?? '', 'celular'), $r['texto']);
+$r = $addResp($t1, $carla, gerarCpf(31), '(11) 3333-0031', 'Feminino', ['canal_preferido' => 'email', 'email_responsavel' => 'fixo@exemplo.test']);
+$respFixo = (int) ($r['json']['dados']['id_responsavel'] ?? 0);
+verificar('e-mail com telefone fixo: 200', $r['status'] === 200 && $respFixo > 0, $r['texto']);
+$r = post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respFixo, 'canal_preferido' => 'whatsapp'], $t1);
+verificar('trocar para WhatsApp mantendo o fixo: 422', $r['status'] === 422 && str_contains($r['json']['mensagem'] ?? '', 'celular'), $r['texto']);
+post('responsavel/removerVinculo.php', ['id_aluno' => $carla, 'id_responsavel' => $respFixo], $t1);
+$r = post('responsavel/addResponsavel.php', ['id_aluno' => $carla, 'nome_responsavel' => 'Sem Gênero', 'cpf_responsavel' => gerarCpf(32),
+    'telefone_responsavel' => '(11) 99999-0032'], $t1);
+$respSemGenero = (int) ($r['json']['dados']['id_responsavel'] ?? 0);
+verificar('gênero opcional: cadastra com gênero NULL', $r['status'] === 200
+    && valor("SELECT COALESCE(genero_responsavel, 'nulo') FROM tb_responsavel WHERE id_responsavel = ?", [$respSemGenero]) === 'nulo', $r['texto']);
+$r = post('responsavel/atualizarResponsavel.php', ['id_responsavel' => $respSemGenero, 'genero_responsavel' => 'X'], $t1);
+verificar('gênero estranho na edição: 422', $r['status'] === 422, $r['texto']);
+post('responsavel/removerVinculo.php', ['id_aluno' => $carla, 'id_responsavel' => $respSemGenero], $t1);
+
 // ------------------------------------------------------------ migração 018
 secao('Migração 018: responsável de duas escolas vira um cadastro por escola');
 // Como estava antes da 018: um cadastro só, sem escola, vinculado a alunos
@@ -822,10 +874,10 @@ $respE = (int) ($addResp($t1, $carla, gerarCpf(5), '(11) 97777-0055', 'Feminino'
 $r = $saida($carla, "$d1 10:30", $t1, ['motivo_saida' => 'Dentista', 'retirado_por' => 'Tia Rosa']);
 verificar('saída com os avisos ligados: a resposta diz o que saiu', $r['status'] === 200
     && ($r['json']['dados']['avisos']['registro']['enviados'] ?? null) === 2 && ($r['json']['dados']['avisos']['registro']['na_fila'] ?? null) === 0, $r['texto']);
-$enviosCarla = array_values(array_filter(enviosWhatsapp('5511999990001'), fn($e) => str_contains((string) ($e['texto'] ?? ''), 'CARLA TESTE')));
+$enviosCarla = array_values(array_filter(enviosWhatsapp('5511999990001'), fn($e) => str_contains((string) ($e['texto'] ?? ''), 'Carla Teste')));
 verificar('o provedor recebeu a mensagem com data, hora e quem buscou', count($enviosCarla) === 1
     && str_contains($enviosCarla[0]['texto'], '10:30') && str_contains($enviosCarla[0]['texto'], 'Tia Rosa'), $enviosCarla);
-$emailsResp = array_values(array_filter(emailsPara('resp.e@exemplo.test'), fn($m) => str_contains((string) ($m['texto'] ?? ''), 'CARLA TESTE')));
+$emailsResp = array_values(array_filter(emailsPara('resp.e@exemplo.test'), fn($m) => str_contains((string) ($m['texto'] ?? ''), 'Carla Teste')));
 verificar('o provedor de e-mail recebeu o aviso, com quem buscou', count($emailsResp) === 1
     && str_contains((string) $emailsResp[0]['texto'], 'Tia Rosa'), $emailsResp);
 verificar('WhatsApp e e-mail registrados como "Enviado"',
@@ -890,7 +942,7 @@ verificar('alerta de entradas atrasadas com ocorrências, dias de aula e taxa', 
     && ($alertaDiego['prioridade'] ?? '') === 'alta' && ($alertaDiego['ocorrencias'] ?? 0) === 5 && ($alertaDiego['taxa'] ?? 0) >= 40
     && str_contains($alertaDiego['motivo'] ?? '', '5 entradas atrasadas'), $alertaDiego);
 verificar('nível 4 gravado para o Diego (alto há mais de 7 dias)', (int) valor("SELECT nivel FROM tb_alerta_nivel WHERE id_aluno = ?", [$diego]) === 4);
-$enviosDiego = array_values(array_filter(enviosWhatsapp('5511999990001'), fn($e) => str_contains((string) ($e['texto'] ?? ''), 'DIEGO TESTE')));
+$enviosDiego = array_values(array_filter(enviosWhatsapp('5511999990001'), fn($e) => str_contains((string) ($e['texto'] ?? ''), 'Diego Teste')));
 verificar('o provedor recebeu exatamente 1 aviso para a família do Diego', count($enviosDiego) === 1, $enviosDiego);
 verificar('o aviso fala em entradas atrasadas e dias de aula (não em faltas)', str_contains($enviosDiego[0]['texto'] ?? '', 'entradas atrasadas em')
     && str_contains($enviosDiego[0]['texto'] ?? '', 'dias de aula') && !str_contains($enviosDiego[0]['texto'] ?? '', 'falta'), $enviosDiego);
@@ -1197,10 +1249,10 @@ $addResp($t3, $tina, gerarCpf(7), '(11) 97777-0001', 'Feminino');
 $r = $atraso($tina, "$d3 08:00", $t3);
 verificar('3ª entrada atrasada passa do limite: o aviso sai na hora', ($r['json']['dados']['avisos']['limite']['atrasos']['enviados'] ?? 0) === 1, $r['texto']);
 $enviosTina = enviosWhatsapp('5511977770001');
-verificar('o provedor recebeu o aviso de limite da Tina', count(array_filter($enviosTina, fn($e) => str_contains((string) ($e['texto'] ?? ''), 'TINA TRÊS')
+verificar('o provedor recebeu o aviso de limite da Tina', count(array_filter($enviosTina, fn($e) => str_contains((string) ($e['texto'] ?? ''), 'Tina Três')
     && str_contains((string) ($e['texto'] ?? ''), 'Pedimos que converse'))) === 1, $enviosTina);
 verificar('escola que não mexeu na configuração: o aviso daquela entrada atrasada também sai (ligado por padrão)',
-    count(array_filter($enviosTina, fn($e) => str_contains((string) ($e['texto'] ?? ''), 'registramos a entrada atrasada de TINA TRÊS'))) === 1, $enviosTina);
+    count(array_filter($enviosTina, fn($e) => str_contains((string) ($e['texto'] ?? ''), 'registramos a entrada atrasada de Tina Três'))) === 1, $enviosTina);
 $r = $saida($tina, "$d3 10:00", $t3);
 verificar('o registro seguinte, dentro do intervalo, não repete o aviso', ($r['json']['dados']['avisos']['limite']['atrasos']['ja_avisado'] ?? null) === true, $r['texto']);
 
@@ -2282,7 +2334,9 @@ $r = enviarPlanilha('registro/previaImportacao.php', $ocorrenciasCorrigidas, $tI
 $previaCorrigida = $r['json']['dados'] ?? [];
 verificar('ocorrências: a planilha corrigida pode ser importada', $r['status'] === 200 && ($previaCorrigida['pode_importar'] ?? null) === true
     && ($previaCorrigida['resumo']['novas'] ?? 0) === 4 && ($previaCorrigida['resumo']['existentes'] ?? 0) === 1, $r['texto']);
-$emailsRegistroAntes = count(emailsComAssunto('rosa@familia.test', 'Entrada atrasada')) + count(emailsComAssunto('rosa@familia.test', 'Saída antecipada'));
+// Todos os avisos têm o assunto "Aviso da <Escola>: <Aluno>": o texto diz qual é.
+$avisosDaRosa = fn(string $trecho) => count(array_filter(emailsPara('rosa@familia.test'), fn($m) => str_contains((string) ($m['texto'] ?? ''), $trecho)));
+$emailsRegistroAntes = $avisosDaRosa(': registramos a ');
 $r = enviarPlanilha('registro/confirmarImportacao.php', $ocorrenciasCorrigidas, $tImporta, ['hash' => $previaCorrigida['arquivo']['hash'] ?? '']);
 verificar('ocorrências: confirmada - 3 entradas atrasadas e 1 saída antecipada', $r['status'] === 201
     && ($r['json']['dados']['atrasos_criados'] ?? 0) === 3 && ($r['json']['dados']['saidas_criadas'] ?? 0) === 1
@@ -2299,9 +2353,9 @@ verificar('ocorrências: saída antecipada com quem buscou', (string) valor(
 $r = post('registro/listar.php', ['data' => $d1], $tImporta);
 verificar('ocorrências: os registros importados aparecem nos registros do dia', $r['status'] === 200 && str_contains($r['texto'], 'PAULA PLANILHA'), $r['texto']);
 verificar('ocorrências: nenhum aviso por registro importado, mesmo com o aviso a cada registro ligado',
-    count(emailsComAssunto('rosa@familia.test', 'Entrada atrasada')) + count(emailsComAssunto('rosa@familia.test', 'Saída antecipada')) === $emailsRegistroAntes);
+    $avisosDaRosa(': registramos a ') === $emailsRegistroAntes);
 verificar('ocorrências: o aviso de limite continua (Paula com 3 entradas atrasadas em poucos dias)',
-    ($r2 = count(emailsComAssunto('rosa@familia.test', 'Entradas e saídas - PAULA PLANILHA'))) === 1, $r2);
+    ($r2 = count(array_filter(emailsComAssunto('rosa@familia.test', ': Paula Planilha'), fn($m) => str_contains((string) ($m['texto'] ?? ''), 'entradas atrasadas em')))) === 1, $r2);
 
 $r = enviarPlanilha('registro/confirmarImportacao.php', $ocorrenciasCorrigidas, $tImporta, ['hash' => $previaCorrigida['arquivo']['hash'] ?? '']);
 verificar('ocorrências: confirmar de novo não duplica nada (422, nada novo)', $r['status'] === 422
@@ -2443,7 +2497,8 @@ $mensagemManual = ['id_aluno' => $carla, 'mensagem' => 'Olá, {responsavel}. Men
 $r = post('notificacao/previa.php', $mensagemManual, $t1);
 $previaManual = $r['json']['dados']['envios'] ?? [];
 verificar('prévia: a mensagem montada para cada responsável, sem enviar nada', $r['status'] === 200 && count($previaManual) === 2
-    && str_contains($previaManual[0]['mensagem'] ?? '', 'sobre CARLA TESTE (1A)') && ($previaManual[1]['como'] ?? '') === 'automatico'
+    && str_contains($previaManual[0]['mensagem'] ?? '', 'sobre Carla Teste (1A)') && ($previaManual[1]['saida'] ?? '') === 'biofrequencia'
+    && str_ends_with($previaManual[0]['rodape'] ?? '', 'responda SAIR.')
     && (int) valor("SELECT count(*) FROM tb_notificacao WHERE tipo_aviso = 'manual'") === 0, $r['texto']);
 verificar('prévia sem texto: 422', post('notificacao/previa.php', ['mensagem' => '  '] + $mensagemManual, $t1)['status'] === 422);
 verificar('prévia para o responsável de outro aluno: 422', post('notificacao/previa.php',
@@ -2459,8 +2514,17 @@ verificar('o WhatsApp e o e-mail saíram uma vez cada', count(enviosWhatsapp('55
     && count(emailsPara('resp.e@exemplo.test')) === $emailsAntes + 1);
 $ultimoEmail = array_values(emailsPara('resp.e@exemplo.test'))[$emailsAntes] ?? [];
 $idEmailManual = (int) valor("SELECT id_notificacao FROM tb_notificacao WHERE chave_envio = ? AND canal = 'email'", [$chave]);
-verificar('o e-mail leva assunto e a chave de idempotência da mensagem', str_contains((string) ($ultimoEmail['assunto'] ?? ''), 'mensagem sobre CARLA TESTE')
+verificar('o e-mail leva assunto "Aviso da <Escola>: <Aluno>" e a chave de idempotência da mensagem',
+    str_starts_with((string) ($ultimoEmail['assunto'] ?? ''), 'Aviso da ') && str_ends_with((string) ($ultimoEmail['assunto'] ?? ''), ': Carla Teste')
     && ($ultimoEmail['chave'] ?? '') === "biofrequencia-notificacao-$idEmailManual", $ultimoEmail);
+verificar('o e-mail sai pela conta dos avisos, com o nome da escola, HTML, texto e o rodapé',
+    str_ends_with((string) ($ultimoEmail['from'] ?? ''), 'via BioFrequência" <avisos@biofrequencia.test>')
+    && str_contains((string) ($ultimoEmail['html'] ?? ''), '<!DOCTYPE html>') && str_contains((string) ($ultimoEmail['html'] ?? ''), 'via BioFrequência.<br>')
+    && str_contains((string) ($ultimoEmail['texto'] ?? ''), "\n--\nEnviado por "), $ultimoEmail);
+$whatsManual = enviosWhatsapp('5511999990001');
+verificar('o WhatsApp leva o rodapé: de quem é, que o número não lê respostas e o SAIR',
+    str_contains((string) (end($whatsManual)['texto'] ?? ''), 'via BioFrequência. Este número não recebe respostas')
+    && str_ends_with((string) (end($whatsManual)['texto'] ?? ''), 'responda SAIR.'), end($whatsManual));
 $linhaManual = sql("SELECT id_coordenacao, tipo_aviso, status_notificacao, criado_em IS NOT NULL AS tem_data FROM tb_notificacao WHERE chave_envio = ? AND canal = 'whatsapp'", [$chave])[0] ?? [];
 verificar('histórico: quem enviou, quando, o tipo e a situação', (int) ($linhaManual['id_coordenacao'] ?? 0) === $idCoord1
     && ($linhaManual['tipo_aviso'] ?? '') === 'manual' && ($linhaManual['status_notificacao'] ?? '') === 'Enviado' && !empty($linhaManual['tem_data']), $linhaManual);
@@ -2488,6 +2552,8 @@ $tentativasAntes = count(enviosWhatsapp('5511988880000'));
 $r = post('notificacao/reenviar.php', ['id_notificacao' => $idFalha], $t1);
 verificar('tentar de novo: manda outra vez e continua "erro"', $r['status'] === 200 && ($r['json']['dados']['status'] ?? '') === 'erro'
     && count(enviosWhatsapp('5511988880000')) === $tentativasAntes + 1, $r['texto']);
+verificar('tentar de novo: fica registrado quem clicou e quando', ($r['json']['dados']['enviado_por'] ?? null) !== null
+    && (int) valor("SELECT envio_manual_por FROM tb_notificacao WHERE id_notificacao = ?", [$idFalha]) === $idCoord1, $r['texto']);
 verificar('tentar de novo uma mensagem enviada: 409', post('notificacao/reenviar.php', ['id_notificacao' => $idEmailManual], $t1)['status'] === 409);
 verificar('outra escola tentando de novo: 404', post('notificacao/reenviar.php', ['id_notificacao' => $idFalha], $t2)['status'] === 404);
 
@@ -2501,7 +2567,7 @@ $idAntigaWhats = (int) valor("
 $r = post('notificacao/reenviar.php', ['id_notificacao' => $idAntigaWhats], $t1);
 $tentativasGabi = enviosWhatsapp('5511988880000');
 verificar('tentar de novo um WhatsApp antigo gravado como link: sai o texto, não o link', $r['status'] === 200
-    && (end($tentativasGabi)['texto'] ?? '') === $textoAntigo, end($tentativasGabi) ?: $r['texto']);
+    && str_starts_with((string) (end($tentativasGabi)['texto'] ?? ''), $textoAntigo . "\n\nEnviado por "), end($tentativasGabi) ?: $r['texto']);
 $idAntigoEmail = (int) valor("
     INSERT INTO tb_notificacao (id_aluno, id_responsavel, mensagem, status_notificacao, canal, tipo_aviso)
     VALUES (?, ?, 'Aviso antigo por e-mail.', 'Erro', 'email', 'registro_atraso') RETURNING id_notificacao", [$carla, $respE]);
@@ -2509,8 +2575,8 @@ $emailsAntes = count(emailsPara('resp.e@exemplo.test'));
 $r = post('notificacao/reenviar.php', ['id_notificacao' => $idAntigoEmail], $t1);
 $emailAntigo = array_values(emailsPara('resp.e@exemplo.test'))[$emailsAntes] ?? [];
 verificar('tentar de novo um e-mail antigo, sem assunto: sai com assunto e fica "enviada"', $r['status'] === 200
-    && ($r['json']['dados']['status'] ?? '') === 'enviada' && ($emailAntigo['assunto'] ?? '') === 'Aviso da escola - CARLA TESTE'
-    && ($emailAntigo['texto'] ?? '') === 'Aviso antigo por e-mail.', $emailAntigo ?: $r['texto']);
+    && ($r['json']['dados']['status'] ?? '') === 'enviada' && str_ends_with((string) ($emailAntigo['assunto'] ?? ''), ': Carla Teste')
+    && str_starts_with((string) ($emailAntigo['texto'] ?? ''), "Aviso antigo por e-mail.\n\n--\n"), $emailAntigo ?: $r['texto']);
 verificar('outra escola enviando para aluno daqui: 404', post('notificacao/enviar.php', $mensagemManual + ['chave' => 'outra-' . bin2hex(random_bytes(8))], $t2)['status'] === 404);
 
 $r = post('notificacao/listarNotificacoes.php', ['origem' => 'manual'], $t1);
@@ -2612,6 +2678,7 @@ $idAdmin = (int) valor("SELECT id_coordenacao FROM tb_coordenacao WHERE email_co
 $r = post('admin/diagnosticoEnvio.php', [], $tokenNovo($idAdmin));
 verificar('diagnóstico do envio (equipe): o que está configurado e o último erro do e-mail, sem nenhum segredo', $r['status'] === 200
     && ($r['json']['dados']['email']['configurado'] ?? null) === true && ($r['json']['dados']['whatsapp']['configurado'] ?? null) === true
+    && ($r['json']['dados']['email_avisos']['separado'] ?? null) === true && ($r['json']['dados']['whatsapp']['webhook'] ?? null) === true
     && str_contains((string) ($r['json']['dados']['ultimos_30_dias']['email']['ultimo_erro'] ?? ''), 'HTTP 403')
     && !str_contains($r['texto'], 'token-email-somente-teste') && !str_contains($r['texto'], 'token-somente-teste'), $r['texto']);
 verificar('diagnóstico do envio: outras contas não veem (404)', post('admin/diagnosticoEnvio.php', [], $tGestao1)['status'] === 404);
@@ -2884,7 +2951,7 @@ verificar('resumo numa terça: nenhuma escola no dia', $r['status'] === 200 && (
 $r = $resumo($chaveAgendador, ['data' => $segunda]);
 verificar('resumo na segunda: manda para quem teve registro na semana', $r['status'] === 200
     && ($r['json']['dados']['alunos'] ?? 0) >= 1 && ($r['json']['dados']['enviados'] ?? 0) >= 1, $r['texto']);
-$resumoCarla = array_values(array_filter(emailsPara('resp.e@exemplo.test'), fn($m) => str_contains((string) ($m['texto'] ?? ''), 'resumo de CARLA TESTE')));
+$resumoCarla = array_values(array_filter(emailsPara('resp.e@exemplo.test'), fn($m) => str_contains((string) ($m['texto'] ?? ''), 'resumo de Carla Teste')));
 verificar('o e-mail do resumo chega à responsável, com a contagem da semana', count($resumoCarla) === 1
     && str_contains((string) $resumoCarla[0]['texto'], 'entrada'), $resumoCarla);
 verificar('o resumo fica nas notificações como "resumo"',
@@ -2900,124 +2967,257 @@ $resumo($chaveAgendador, ['data' => $proxima]);
 verificar('com o resumo desligado, a escola não manda nada',
     (int) valor("SELECT count(*) FROM tb_notificacao WHERE tipo_aviso = 'resumo' AND id_aluno = ?", [$carla]) === $antesResumo);
 
-secao('Canais de envio próprios de cada escola');
-$chaveEscola1 = 'xkeysib-chave-da-escola-1-' . bin2hex(random_bytes(8));
-$chaveEscola2 = 'xkeysib-chave-da-escola-2-' . bin2hex(random_bytes(8));
-$tokenWhats1 = 'EAA-token-da-escola-1-' . bin2hex(random_bytes(16));
-$tokenWhats2 = 'EAA-token-da-escola-2-' . bin2hex(random_bytes(16));
+secao('Avisos pelo número e pelo e-mail do BioFrequência');
 $r = post('escola/canais.php', [], $tComum1);
-verificar('a coordenação vê o envio automático da escola, sem poder editar', $r['status'] === 200
-    && array_key_exists('email', $r['json']['dados']['canais'] ?? []) && $r['json']['dados']['canais']['email'] === null
-    && ($r['json']['dados']['pode_editar'] ?? true) === false
-    && ($r['json']['dados']['sistema']['email'] ?? false) === true, $r['texto']);
-$emailEscola1 = ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'Secretaria@Escola1.test', 'nome_remetente' => 'E.E. Escola Um', 'credencial' => $chaveEscola1];
-verificar('coordenação (sem ser gestão) não configura o canal: 403', post('escola/salvarCanal.php', $emailEscola1, $tComum1)['status'] === 403);
-$r = post('escola/salvarCanal.php', $emailEscola1, $tGestao1);
-verificar('a gestão da escola 1 cadastra o e-mail dela (a Brevo confirma o remetente)', $r['status'] === 200
-    && ($r['json']['dados']['conferencia']['situacao'] ?? '') === 'ok' && ($r['json']['dados']['canal']['remetente'] ?? '') === 'secretaria@escola1.test'
-    && ($r['json']['dados']['canal']['verificado_em'] ?? null) !== null, $r['texto']);
-verificar('a chave nunca volta para a tela: só o final', !str_contains($r['texto'], $chaveEscola1)
-    && ($r['json']['dados']['canal']['credencial_final'] ?? '') === substr($chaveEscola1, -4));
-verificar('no banco a chave fica cifrada', !str_contains((string) valor("SELECT credencial_cifrada FROM tb_canal_envio WHERE id_escola = 1 AND canal = 'email'"), $chaveEscola1)
-    && str_starts_with((string) valor("SELECT credencial_cifrada FROM tb_canal_envio WHERE id_escola = 1 AND canal = 'email'"), 'gcm1:'));
-$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'secretaria@escola1.test', 'credencial' => $chaveEscola2], $tGestao2);
-verificar('a escola 2 não pode usar o e-mail da escola 1: 409', $r['status'] === 409 && str_contains($r['texto'], 'outra escola'), $r['texto']);
-$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'pendente@escola1.test', 'credencial' => $chaveEscola2], $tGestao2);
-verificar('remetente ainda não confirmado na Brevo: 422, nada gravado', $r['status'] === 422 && str_contains($r['texto'], 'confirm')
-    && (int) valor("SELECT COUNT(*) FROM tb_canal_envio WHERE id_escola = ?", [$escola2]) === 0, $r['texto']);
-$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'secretaria@escola2.test', 'credencial' => 'xkeysib-chave-errada-invalida'], $tGestao2);
-verificar('chave recusada pela Brevo: 422', $r['status'] === 422 && str_contains($r['texto'], 'chave'), $r['texto']);
-$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'secretaria@escola2.test', 'credencial' => $chaveEscola2], $tGestao2);
-verificar('a escola 2 cadastra o próprio e-mail', $r['status'] === 200, $r['texto']);
-// Sem conferência, remetente novo não é gravado (ficaria reservado para a escola sem prova de que é dela).
-$remetenteDaEscola2 = fn() => valor("SELECT remetente FROM tb_canal_envio WHERE id_escola = ? AND canal = 'email'", [$escola2]);
-$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'avisos@escola2.test', 'credencial' => $chaveEscola2 . 'foradoar'], $tGestao2);
-verificar('Brevo fora do ar com remetente novo: 422 (tente de novo), o remetente gravado não muda', $r['status'] === 422
-    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'alguns minutos') && $remetenteDaEscola2() === 'secretaria@escola2.test', $r['texto']);
-$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'resend', 'remetente' => 'avisos@escola2.test',
-    'credencial' => 're_chave-so-de-envio-' . bin2hex(random_bytes(8)) . 'restrita'], $tGestao2);
-verificar('chave do Resend só de envio com remetente novo: 422 pedindo chave com acesso total, nada reservado', $r['status'] === 422
-    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'acesso total') && $remetenteDaEscola2() === 'secretaria@escola2.test'
-    && (int) valor("SELECT COUNT(*) FROM tb_canal_envio WHERE remetente = 'avisos@escola2.test'") === 0, $r['texto']);
-$r = post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo', 'remetente' => 'secretaria@escola2.test', 'credencial' => $chaveEscola2 . 'foradoar'], $tGestao2);
-verificar('o remetente que a escola já tem, com a Brevo fora do ar: salvo sem conferir', $r['status'] === 200
-    && ($r['json']['dados']['conferencia']['situacao'] ?? '') === 'inconclusivo'
-    && array_key_exists('verificado_em', $r['json']['dados']['canal'] ?? []) && $r['json']['dados']['canal']['verificado_em'] === null, $r['texto']);
-verificar('a escola 2 volta para a chave dela (conferida)', post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo',
-    'remetente' => 'secretaria@escola2.test', 'credencial' => $chaveEscola2], $tGestao2)['status'] === 200);
-
+verificar('a escola vê os canais do BioFrequência e o e-mail para respostas, sem nada de provedor', $r['status'] === 200
+    && ($r['json']['dados']['canais'] ?? null) === ['whatsapp' => true, 'email' => true]
+    && ($r['json']['dados']['email_respostas'] ?? '') === 'contato@escolaa.test' && ($r['json']['dados']['pode_editar'] ?? true) === false
+    && !array_key_exists('sistema', $r['json']['dados'] ?? []) && !array_key_exists('chave_servidor', $r['json']['dados'] ?? []), $r['texto']);
+verificar('a configuração de provedor por escola não existe mais (404)', post('escola/salvarCanal.php', ['canal' => 'email', 'provedor' => 'brevo',
+    'remetente' => 'sec@escola1.test', 'credencial' => 'xkeysib-' . bin2hex(random_bytes(16))], $tGestao1)['status'] === 404
+    && post('escola/testarCanal.php', ['canal' => 'email', 'destino' => 'x@escola.test'], $tGestao1)['status'] === 404);
+// Um canal próprio guardado antes da mudança fica no banco, sem uso.
+$pdo->prepare("INSERT INTO tb_canal_envio (id_escola, canal, provedor, remetente, credencial_cifrada) VALUES (1, 'email', 'brevo', 'antigo@escola1.test', 'gcm1:x')
+    ON CONFLICT (id_escola, canal) DO NOTHING")->execute();
 $antesE = count(emailsPara('resp.e@exemplo.test'));
-$r = post('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá, {responsavel}. Teste do canal da escola.',
-    'destinos' => [['id_responsavel' => $respE, 'canal' => 'email']], 'chave' => 'canal-escola-1-' . bin2hex(random_bytes(8))], $tGestao1);
-$saiuEscola1 = array_values(emailsPara('resp.e@exemplo.test'))[$antesE] ?? [];
-verificar('mensagem da escola 1 sai do e-mail da escola 1, com a chave dela e "responder para" o contato', $r['status'] === 200
-    && ($saiuEscola1['provedor'] ?? '') === 'brevo' && ($saiuEscola1['from'] ?? '') === 'secretaria@escola1.test'
-    && ($saiuEscola1['nome_remetente'] ?? '') === 'E.E. Escola Um' && ($saiuEscola1['auth'] ?? '') === $chaveEscola1
-    && ($saiuEscola1['reply_to'] ?? '') === 'contato@escolaa.test', $saiuEscola1 ?: $r['texto']);
-$idCanalEscola1 = (int) ($r['json']['dados']['resultados'][0]['id_notificacao'] ?? 0);
-verificar('a notificação guarda por onde saiu', valor("SELECT remetente_envio FROM tb_notificacao WHERE id_notificacao = ?", [$idCanalEscola1]) === 'secretaria@escola1.test');
-verificar('a lista de notificações mostra o remetente', ($daLista($idCanalEscola1, $tGestao1)['remetente_envio'] ?? '') === 'secretaria@escola1.test');
-$antesZeca = count(emailsPara('resp.zeca@exemplo.test'));
-post('notificacao/enviar.php', ['id_aluno' => $zeca, 'mensagem' => 'Olá, {responsavel}.',
-    'destinos' => [['id_responsavel' => $respZeca, 'canal' => 'email']], 'chave' => 'canal-escola-2-' . bin2hex(random_bytes(8))], $tGestao2);
-$saiuEscola2 = array_values(emailsPara('resp.zeca@exemplo.test'))[$antesZeca] ?? [];
-verificar('mensagem da escola 2 sai do e-mail e com a chave da escola 2, nunca da escola 1', ($saiuEscola2['from'] ?? '') === 'secretaria@escola2.test'
-    && ($saiuEscola2['auth'] ?? '') === $chaveEscola2, $saiuEscola2);
+$r = post('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá, {responsavel}.',
+    'destinos' => [['id_responsavel' => $respE, 'canal' => 'email']], 'chave' => 'canal-antigo-' . bin2hex(random_bytes(8))], $tGestao1);
+$saiuAvisos = array_values(emailsPara('resp.e@exemplo.test'))[$antesE] ?? [];
+$idSaiuAvisos = (int) ($r['json']['dados']['resultados'][0]['id_notificacao'] ?? 0);
+verificar('com um canal antigo guardado, o aviso sai pela conta dos avisos, com resposta para a escola', $r['status'] === 200
+    && str_ends_with((string) ($saiuAvisos['from'] ?? ''), '<avisos@biofrequencia.test>') && ($saiuAvisos['reply_to'] ?? '') === 'contato@escolaa.test'
+    && (int) valor("SELECT count(*) FROM tb_canal_envio WHERE id_escola = 1") === 1, $saiuAvisos ?: $r['texto']);
+verificar('a notificação guarda por onde saiu (o e-mail dos avisos)', ($daLista($idSaiuAvisos, $tGestao1)['remetente_envio'] ?? '') === 'avisos@biofrequencia.test');
 
-$whatsEscola1 = ['canal' => 'whatsapp', 'numero' => '(11) 3333-0001', 'id_numero' => '100000000000001', 'modelo' => 'aviso_escola', 'credencial' => $tokenWhats1];
-$r = post('escola/salvarCanal.php', $whatsEscola1, $tGestao1);
-verificar('a gestão da escola 1 cadastra o WhatsApp dela (a Meta confirma o número)', $r['status'] === 200
-    && ($r['json']['dados']['canal']['remetente'] ?? '') === '551133330001' && ($r['json']['dados']['conferencia']['situacao'] ?? '') === 'ok', $r['texto']);
-$r = post('escola/salvarCanal.php', ['canal' => 'whatsapp', 'numero' => '(11) 3333-0002', 'id_numero' => '100000000000001', 'modelo' => 'aviso_escola', 'credencial' => $tokenWhats2], $tGestao2);
-verificar('a escola 2 não pode usar o ID de número da escola 1: 409', $r['status'] === 409, $r['texto']);
-$r = post('escola/salvarCanal.php', ['canal' => 'whatsapp', 'numero' => '(11) 3333-0002', 'id_numero' => '100000000000001', 'modelo' => 'aviso_escola', 'credencial' => $tokenWhats2], $tGestao1);
-verificar('o ID de um número com outro telefone é recusado pela conferência: 422', $r['status'] === 422
-    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'outro número'), $r['texto']);
-$r = post('escola/salvarCanal.php', ['canal' => 'whatsapp', 'numero' => '(11) 3333-0002', 'id_numero' => '100000000000002', 'modelo' => 'aviso_escola', 'credencial' => $tokenWhats2 . 'vencido'], $tGestao2);
-verificar('token vencido da Meta: 422, explicado', $r['status'] === 422 && str_contains($r['texto'], 'token'), $r['texto']);
-verificar('a escola 2 cadastra o próprio número', post('escola/salvarCanal.php', ['canal' => 'whatsapp', 'numero' => '(11) 3333-0002',
-    'id_numero' => '100000000000002', 'modelo' => 'aviso_escola', 'credencial' => $tokenWhats2], $tGestao2)['status'] === 200);
-
+// Webhook do WhatsApp: o SAIR dos responsáveis.
+$segredoMeta = (string) getenv('WHATSAPP_APP_SECRET');
+$tokenMeta = (string) getenv('WHATSAPP_WEBHOOK_VERIFY_TOKEN');
+$r = req('GET', 'notificacao/whatsappWebhook.php?hub.mode=subscribe&hub.verify_token=' . rawurlencode($tokenMeta) . '&hub.challenge=desafio123');
+verificar('webhook: a Meta confirma o endereço com o token certo', $r['status'] === 200 && $r['texto'] === 'desafio123', $r['texto']);
+verificar('webhook: token errado é recusado (403)',
+    req('GET', 'notificacao/whatsappWebhook.php?hub.mode=subscribe&hub.verify_token=errado&hub.challenge=1')['status'] === 403);
+$saida = json_encode(['object' => 'whatsapp_business_account', 'entry' => [['changes' => [['field' => 'messages', 'value' => ['messages' => [
+    ['from' => '5511999990001', 'type' => 'text', 'text' => ['body' => 'Sair']],
+]]]]]]]);
+verificar('webhook: aviso sem a assinatura da Meta é recusado (401) e não descadastra', req('POST', 'notificacao/whatsappWebhook.php', $saida)['status'] === 401
+    && req('POST', 'notificacao/whatsappWebhook.php', $saida, null, ['X-Hub-Signature-256: sha256=' . hash_hmac('sha256', $saida, 'outro')])['status'] === 401
+    && (int) valor("SELECT count(*) FROM tb_descadastro_whatsapp") === 0);
+$r = req('POST', 'notificacao/whatsappWebhook.php', $saida, null, ['X-Hub-Signature-256: sha256=' . hash_hmac('sha256', $saida, $segredoMeta)]);
+verificar('webhook: SAIR assinado descadastra o telefone (só o hash fica guardado)', $r['status'] === 200
+    && ($r['json']['dados']['descadastrados'] ?? 0) === 1
+    && valor("SELECT telefone_hash FROM tb_descadastro_whatsapp") === hash('sha256', '5511999990001'), $r['texto']);
 $antesA = count(enviosWhatsapp('5511999990001'));
-$r = post('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => "Olá, {responsavel}.\nTeste do WhatsApp da escola.",
-    'destinos' => [['id_responsavel' => $respA, 'canal' => 'whatsapp']], 'chave' => 'whats-escola-1-' . bin2hex(random_bytes(8))], $tGestao1);
-$whatsSaiu = array_values(enviosWhatsapp('5511999990001'))[$antesA] ?? [];
-verificar('WhatsApp da escola 1: o número, o token e o modelo dela, texto numa linha', $r['status'] === 200
-    && ($r['json']['dados']['resultados'][0]['status'] ?? '') === 'enviada' && ($whatsSaiu['id_numero'] ?? '') === '100000000000001'
-    && ($whatsSaiu['auth'] ?? '') === 'Bearer ' . $tokenWhats1 && ($whatsSaiu['modelo'] ?? '') === 'aviso_escola'
-    && !str_contains((string) ($whatsSaiu['texto'] ?? ''), "\n"), $whatsSaiu ?: $r['texto']);
-verificar('a prévia diz que o WhatsApp sai sozinho', (post('notificacao/previa.php', ['id_aluno' => $carla, 'mensagem' => 'Oi.',
-    'destinos' => [['id_responsavel' => $respA, 'canal' => 'whatsapp']]], $tGestao1)['json']['dados']['envios'][0]['como'] ?? '') === 'automatico');
+$r = post('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá.',
+    'destinos' => [['id_responsavel' => $respA, 'canal' => 'whatsapp']], 'chave' => 'descadastrado-' . bin2hex(random_bytes(8))], $tGestao1);
+verificar('quem respondeu SAIR não recebe mais pelo WhatsApp: erro explicado, nada sai', ($r['json']['dados']['resultados'][0]['status'] ?? '') === 'erro'
+    && str_contains((string) ($r['json']['dados']['resultados'][0]['erro'] ?? ''), 'SAIR') && count(enviosWhatsapp('5511999990001')) === $antesA, $r['texto']);
+// Os testes seguintes mandam de novo para este número.
+$pdo->exec("DELETE FROM tb_descadastro_whatsapp");
 
-$r = post('escola/testarCanal.php', ['canal' => 'email', 'destino' => 'gestao1-teste@escola.test'], $tGestao1);
-verificar('teste do e-mail da escola: sai pelo canal da escola', $r['status'] === 200
-    && (array_values(emailsComAssunto('gestao1-teste@escola.test', 'Teste do envio automático'))[0]['from'] ?? '') === 'secretaria@escola1.test', $r['texto']);
-verificar('teste repetido em seguida: 429', post('escola/testarCanal.php', ['canal' => 'email', 'destino' => 'gestao1-teste@escola.test'], $tGestao1)['status'] === 429);
-verificar('teste sem canal configurado: 409', post('escola/removerCanal.php', ['canal' => 'whatsapp'], $tGestao2)['status'] === 200
-    && post('escola/testarCanal.php', ['canal' => 'whatsapp', 'destino' => '11988887777'], $tGestao2)['status'] === 409);
-$r = post('escola/canais.php', [], $tGestao1);
-verificar('a tela mostra os dois canais da escola 1, sem segredo', $r['status'] === 200 && ($r['json']['dados']['pode_editar'] ?? false) === true
-    && ($r['json']['dados']['canais']['whatsapp']['id_numero'] ?? '') === '100000000000001'
-    && !str_contains($r['texto'], $tokenWhats1) && !str_contains($r['texto'], $chaveEscola1), $r['texto']);
 
-// Credencial copiada para outra escola não abre (a escola e o canal são dado autenticado).
-$pdo->prepare("UPDATE tb_canal_envio SET credencial_cifrada = (SELECT credencial_cifrada FROM tb_canal_envio WHERE id_escola = 1 AND canal = 'email')
-    WHERE id_escola = ? AND canal = 'email'")->execute([$escola2]);
-$r = post('notificacao/enviar.php', ['id_aluno' => $zeca, 'mensagem' => 'Olá.',
-    'destinos' => [['id_responsavel' => $respZeca, 'canal' => 'email']], 'chave' => 'copiada-' . bin2hex(random_bytes(8))], $tGestao2);
-verificar('chave da escola 1 copiada para a escola 2 não abre: erro claro, nada sai pela escola 1',
-    ($r['json']['dados']['resultados'][0]['status'] ?? '') === 'erro' && str_contains((string) ($r['json']['dados']['resultados'][0]['erro'] ?? ''), 'não pôde ser aberta'), $r['texto']);
+secao('LGPD: aceites, descadastro do e-mail, consentimento, exportação, anonimização e pedidos');
+$docAtual = fn(string $documento, string $versao = '2026-12-rascunho-1') => ['documento' => $documento, 'versao' => $versao,
+    'hash_sha256' => hash('sha256', "texto de $documento")];
+$r = post('conta/perfil.php', [], $tComum1);
+verificar('aceites: com TERMOS_ATIVOS desligado, nada fica pendente', $r['status'] === 200
+    && ($r['json']['dados']['termos_ativos'] ?? null) === false && ($r['json']['dados']['aceites_pendentes'] ?? null) === [], $r['texto']);
+$r = post('conta/aceitar.php', ['aceites' => [$docAtual('termos-de-uso'), $docAtual('politica-de-privacidade'), $docAtual('acordo-tratamento-dados')]],
+    $tGestao1, ['User-Agent: Navegador de teste']);
+$aceiteGravado = sql("SELECT documento, versao, hash_sha256, ip, user_agent, id_escola FROM tb_aceite_documento WHERE id_coordenacao = ? ORDER BY documento", [$idCoord1]);
+verificar('aceites: a gestão aceita os três documentos; fica a versão, o hash, o IP e o navegador', $r['status'] === 200
+    && count($aceiteGravado) === 3 && $aceiteGravado[0]['documento'] === 'acordo-tratamento-dados'
+    && $aceiteGravado[1]['hash_sha256'] === hash('sha256', 'texto de politica-de-privacidade') && $aceiteGravado[1]['user_agent'] === 'Navegador de teste'
+    && $aceiteGravado[1]['ip'] !== null && (int) $aceiteGravado[1]['id_escola'] === 1, $aceiteGravado ?: $r['texto']);
+verificar('aceites: a coordenação não aceita o acordo da gestão (422); versão antiga pede recarregar (409); lista vazia (422)',
+    post('conta/aceitar.php', ['aceites' => [$docAtual('acordo-tratamento-dados')]], $tComum1)['status'] === 422
+    && post('conta/aceitar.php', ['aceites' => [$docAtual('termos-de-uso', '2020-01')]], $tComum1)['status'] === 409
+    && post('conta/aceitar.php', ['aceites' => []], $tComum1)['status'] === 422);
+$r = post('conta/aceites.php', [], $tGestao1);
+verificar('"Meus aceites": os aceites da conta com data UTC e as versões atuais', $r['status'] === 200
+    && count($r['json']['dados']['aceites'] ?? []) === 3 && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', (string) ($r['json']['dados']['aceites'][0]['aceito_em'] ?? '')) === 1
+    && count($r['json']['dados']['documentos'] ?? []) === 3 && count(post('conta/aceites.php', [], $tComum1)['json']['dados']['documentos'] ?? []) === 2, $r['texto']);
+$recusado = false;
+try { $pdo->exec("UPDATE tb_aceite_documento SET versao = 'x'"); } catch (PDOException $e) { $recusado = true; }
+verificar('aceites: a tabela só aceita inclusões (UPDATE recusado pelo banco)', $recusado);
+$r = naApiComCobranca(fn() => post('conta/perfil.php', [], $tComum1));
+verificar('aceites: com TERMOS_ATIVOS ligado, a conta vê os dois documentos pendentes', ($r['json']['dados']['termos_ativos'] ?? null) === true
+    && array_column($r['json']['dados']['aceites_pendentes'] ?? [], 'documento') === ['termos-de-uso', 'politica-de-privacidade'], $r['texto']);
+$r = naApiComCobranca(fn() => post('conta/aceitar.php', ['aceites' => [$docAtual('termos-de-uso'), $docAtual('politica-de-privacidade')]], $tComum1));
+verificar('aceites: depois de aceitar, nada pendente', $r['status'] === 200 && ($r['json']['dados']['aceites_pendentes'] ?? null) === [], $r['texto']);
+$cadastroTermos = ['nome' => 'Pessoa Termos', 'email' => 'termos@escola.test', 'senha' => 'SenhaForte#2026', 'cargo' => 'secretaria',
+    'nome_escola' => 'Escola dos Termos'];
+$r = naApiComCobranca(fn() => post('user/addCoord.php', $cadastroTermos));
+verificar('cadastro com TERMOS_ATIVOS: sem o aceite, 422 no campo aceites', $r['status'] === 422 && ($r['json']['dados']['campo'] ?? '') === 'aceites', $r['texto']);
+$r = naApiComCobranca(fn() => post('user/addCoord.php', $cadastroTermos + ['aceites' => [$docAtual('termos-de-uso'), $docAtual('politica-de-privacidade')]]));
+$idTermos = (int) valor("SELECT id_coordenacao FROM tb_coordenacao WHERE email_coordenacao = 'termos@escola.test'");
+verificar('cadastro com o aceite: os dois documentos ficam registrados para a conta nova', $r['status'] === 200 && $idTermos > 0
+    && (int) valor("SELECT count(*) FROM tb_aceite_documento WHERE id_coordenacao = ?", [$idTermos]) === 2, $r['texto']);
+$escolaTermos = (int) valor("SELECT id_escola FROM tb_coordenacao WHERE id_coordenacao = ?", [$idTermos]);
+$pdo->prepare("DELETE FROM tb_verificacao_email WHERE id_coordenacao = ?")->execute([$idTermos]);
+$pdo->prepare("DELETE FROM tb_coordenacao WHERE id_coordenacao = ?")->execute([$idTermos]);
+$pdo->prepare("DELETE FROM tb_escola WHERE id_escola = ?")->execute([$escolaTermos]);
 
-verificar('a gestão remove o e-mail da escola', post('escola/removerCanal.php', ['canal' => 'email'], $tGestao1)['status'] === 200
-    && (int) valor("SELECT COUNT(*) FROM tb_canal_envio WHERE id_escola = 1 AND canal = 'email'") === 0);
+// Descadastro do e-mail.
 $antesE = count(emailsPara('resp.e@exemplo.test'));
-post('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá.',
-    'destinos' => [['id_responsavel' => $respE, 'canal' => 'email']], 'chave' => 'sem-canal-' . bin2hex(random_bytes(8))], $tGestao1);
-$saiuSistema = array_values(emailsPara('resp.e@exemplo.test'))[$antesE] ?? [];
-verificar('sem o canal próprio, o e-mail volta a sair pelo remetente do sistema', ($saiuSistema['provedor'] ?? null) === null
-    && str_contains((string) ($saiuSistema['from'] ?? ''), 'nao-responda@biofrequencia.test'), $saiuSistema);
-$r = post('admin/diagnosticoEnvio.php', [], $tokenNovo($idAdmin));
-verificar('diagnóstico (equipe): quantas escolas têm canal próprio', ($r['json']['dados']['canais_das_escolas']['whatsapp']['escolas'] ?? -1) === 1, $r['texto']);
+$r = post('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá, {responsavel}.',
+    'destinos' => [['id_responsavel' => $respE, 'canal' => 'email']], 'chave' => 'lgpd-1-' . bin2hex(random_bytes(8))], $tGestao1);
+$emailLgpd = array_values(emailsPara('resp.e@exemplo.test'))[$antesE] ?? [];
+preg_match('#https://api-teste\.example/publico/descadastrar\.php\?t=([A-Za-z0-9._-]+)#', (string) ($emailLgpd['texto'] ?? ''), $m);
+$tokenSair = $m[1] ?? '';
+verificar('e-mail de aviso: rodapé com a escola controladora, a política e o link de descadastro; List-Unsubscribe de um clique',
+    $tokenSair !== '' && str_contains((string) $emailLgpd['texto'], 'A escola é a controladora')
+    && str_contains((string) $emailLgpd['texto'], 'https://site-teste.example/politica-de-privacidade')
+    && ($emailLgpd['headers']['List-Unsubscribe'] ?? '') === "<https://api-teste.example/publico/descadastrar.php?t=$tokenSair>"
+    && ($emailLgpd['headers']['List-Unsubscribe-Post'] ?? '') === 'List-Unsubscribe=One-Click', $emailLgpd ?: $r['texto']);
+$r = req('GET', "publico/descadastrar.php?t=$tokenSair");
+verificar('descadastro: abrir o link mostra a página com o botão e não descadastra (antivírus abrem links)', $r['status'] === 200
+    && str_contains($r['texto'], '<form method="post">') && str_starts_with($r['h']['content-type'] ?? '', 'text/html')
+    && (int) valor("SELECT count(*) FROM tb_descadastro_email") === 0, $r['texto']);
+verificar('descadastro: link alterado é recusado (400)', req('GET', 'publico/descadastrar.php?t=9' . substr($tokenSair, 1))['status'] === 400
+    && req('POST', 'publico/descadastrar.php?t=' . substr($tokenSair, 0, -2) . 'AA', 'List-Unsubscribe=One-Click')['status'] === 400
+    && (int) valor("SELECT count(*) FROM tb_descadastro_email") === 0);
+$r = req('POST', "publico/descadastrar.php?t=$tokenSair", 'List-Unsubscribe=One-Click');
+verificar('descadastro: o "um clique" do programa de e-mail grava só o hash do endereço', $r['status'] === 200
+    && valor("SELECT id_escola || '|' || email_hash || '|' || origem FROM tb_descadastro_email") === '1|' . hash('sha256', 'resp.e@exemplo.test') . '|um-clique', $r['texto']);
+$antesE = count(emailsPara('resp.e@exemplo.test'));
+$r = post('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá.',
+    'destinos' => [['id_responsavel' => $respE, 'canal' => 'email']], 'chave' => 'lgpd-2-' . bin2hex(random_bytes(8))], $tGestao1);
+verificar('descadastrado não recebe mais e-mail da escola: erro explicado, nada sai', ($r['json']['dados']['resultados'][0]['status'] ?? '') === 'erro'
+    && str_contains((string) ($r['json']['dados']['resultados'][0]['erro'] ?? ''), 'descadastro') && count(emailsPara('resp.e@exemplo.test')) === $antesE, $r['texto']);
+// Os testes seguintes mandam de novo para este endereço.
+$pdo->exec("DELETE FROM tb_descadastro_email");
+
+// Gênero opcional, consentimento da biometria com histórico.
+$r = post('user/addaluno.php', ['nome_aluno' => 'Lia Lgpd', 'id_sala' => $sala1, 'dta_nasc_aluno' => '2012-03-04'], $tGestao1);
+$lia = (int) ($r['json']['dados']['id_aluno'] ?? 0);
+verificar('aluno sem gênero: cadastrado com o gênero vazio (minimização)', $r['status'] === 200 && $lia > 0
+    && valor("SELECT genero_aluno FROM tb_aluno WHERE id_aluno = ?", [$lia]) === null, $r['texto']);
+verificar('gênero do aluno inválido ainda é recusado (422)',
+    post('user/addaluno.php', ['nome_aluno' => 'X', 'id_sala' => $sala1, 'dta_nasc_aluno' => '2012-03-04', 'genero_aluno' => 'Z'], $tGestao1)['status'] === 422);
+$respLia = (int) ($addResp($tGestao1, $lia, gerarCpf(601), '(11) 96666-0601', 'Feminino',
+    ['nome_responsavel' => 'Rosa Lgpd', 'email_responsavel' => 'rosa.lgpd@exemplo.test', 'parentesco' => 'Mãe'])['json']['dados']['id_responsavel'] ?? 0);
+$r = post('biometria/consentimento.php', ['id_aluno' => $lia, 'id_responsavel' => $respLia, 'metodo' => 'termo_assinado',
+    'versao_termo' => 'termo-biometria-v1', 'evidencia' => 'Termo arquivado na secretaria'], $tGestao1);
+verificar('consentimento pelo cadastro do responsável: o nome vem do cadastro e o estado atual é gravado', $r['status'] === 200 && $respLia > 0
+    && valor("SELECT nome_responsavel FROM tb_consentimento_biometria WHERE id_aluno = ?", [$lia]) === 'Rosa Lgpd', $r['texto']);
+verificar('consentimento: responsável de outro aluno é recusado (422); método desconhecido (422)',
+    post('biometria/consentimento.php', ['id_aluno' => $lia, 'id_responsavel' => $respE], $tGestao1)['status'] === 422
+    && post('biometria/consentimento.php', ['id_aluno' => $lia, 'nome_responsavel' => 'Rosa', 'metodo' => 'whatsapp'], $tGestao1)['status'] === 422);
+post('biometria/consentimento.php', ['id_aluno' => $lia, 'revogar' => true, 'evidencia' => 'Pedido da mãe por escrito'], $tGestao1);
+post('biometria/consentimento.php', ['id_aluno' => $lia, 'nome_responsavel' => 'Rosa Lgpd', 'metodo' => 'presencial'], $tGestao1);
+$r = post('biometria/historicoConsentimento.php', ['id_aluno' => $lia], $tComum1);
+$eventosLia = $r['json']['dados']['eventos'] ?? [];
+verificar('consentimento: concessão, revogação e nova concessão ficam no histórico, com o responsável, o método e a evidência',
+    $r['status'] === 200 && array_column($eventosLia, 'acao') === ['concedido', 'revogado', 'concedido']
+    && ($eventosLia[0]['id_responsavel'] ?? null) === $respLia && ($eventosLia[0]['metodo'] ?? '') === 'termo_assinado'
+    && ($eventosLia[1]['evidencia'] ?? '') === 'Pedido da mãe por escrito' && ($eventosLia[1]['nome_responsavel'] ?? '') === 'Rosa Lgpd', $r['texto']);
+verificar('consentimento: histórico de aluno de outra escola (404)', post('biometria/historicoConsentimento.php', ['id_aluno' => $lia], $t2)['status'] === 404);
+$recusado = false;
+try { $pdo->exec("DELETE FROM tb_evento_consentimento_biometria"); } catch (PDOException $e) { $recusado = true; }
+verificar('consentimento: o histórico só aceita inclusões (DELETE recusado)', $recusado);
+
+// Ficha do aluno, exportação e registro de acesso.
+$logsAntes = (int) valor("SELECT count(*) FROM tb_log_acesso_dado WHERE tipo_dado = 'ficha_aluno' AND id_registro = ?", [$lia]);
+post('user/historicoAluno.php', ['id_aluno' => $lia], $tComum1);
+verificar('abrir a ficha do aluno fica registrado (quem e quando)',
+    (int) valor("SELECT count(*) FROM tb_log_acesso_dado WHERE tipo_dado = 'ficha_aluno' AND id_registro = ? AND id_coordenacao = ?", [$lia, $idCoord7]) === $logsAntes + 1);
+verificar('exportar dados: só a gestão (403)', post('lgpd/exportarAluno.php', ['id_aluno' => $lia], $tComum1)['status'] === 403
+    && post('lgpd/exportarResponsavel.php', ['id_responsavel' => $respLia], $tComum1)['status'] === 403);
+$r = post('lgpd/exportarAluno.php', ['id_aluno' => $lia], $tGestao1);
+$exportLia = $r['json']['dados']['dados'] ?? [];
+verificar('exportar aluno (JSON): cadastro, responsáveis, consentimento e biometria sem os vetores', $r['status'] === 200
+    && ($exportLia['aluno']['nome_aluno'] ?? '') === 'LIA LGPD' && ($exportLia['responsaveis'][0]['nome_responsavel'] ?? '') === 'Rosa Lgpd'
+    && count($exportLia['consentimento_biometria'] ?? []) === 3 && ($exportLia['biometria']['facial_cadastrada'] ?? null) === false
+    && !str_contains($r['texto'], 'embedding'), $r['texto']);
+$r = post('lgpd/exportarAluno.php', ['id_aluno' => $lia, 'formato' => 'csv'], $tGestao1);
+verificar('exportar aluno (CSV): arquivo para baixar, com o BOM e uma linha por campo', $r['status'] === 200
+    && str_starts_with($r['h']['content-type'] ?? '', 'text/csv') && str_contains($r['h']['content-disposition'] ?? '', 'aluno-' . $lia . '.csv')
+    && str_starts_with($r['texto'], "\xEF\xBB\xBFsecao,item,campo,valor") && str_contains($r['texto'], 'aluno,1,nome_aluno,"LIA LGPD"'), substr($r['texto'], 0, 200));
+$r = post('lgpd/exportarResponsavel.php', ['id_responsavel' => $respLia], $tGestao1);
+verificar('exportar responsável: o CPF inteiro, os alunos e as preferências de contato', $r['status'] === 200
+    && ($r['json']['dados']['dados']['responsavel']['cpf_responsavel'] ?? '') !== '' && ($r['json']['dados']['dados']['alunos'][0]['parentesco'] ?? '') === 'Mãe'
+    && ($r['json']['dados']['dados']['preferencias_de_contato']['email_descadastrado'] ?? null) === false, $r['texto']);
+verificar('exportar: aluno ou responsável de outra escola (404)', post('lgpd/exportarAluno.php', ['id_aluno' => $zeca], $tGestao1)['status'] === 404
+    && post('lgpd/exportarResponsavel.php', ['id_responsavel' => $respLia + 100000], $tGestao1)['status'] === 404);
+verificar('cada exportação fica registrada', (int) valor("SELECT count(*) FROM tb_log_acesso_dado WHERE tipo_dado = 'exportacao' AND tabela = 'tb_aluno' AND id_registro = ?", [$lia]) === 2
+    && (int) valor("SELECT count(*) FROM tb_log_acesso_dado WHERE tipo_dado = 'exportacao' AND tabela = 'tb_responsavel' AND id_registro = ?", [$respLia]) === 1);
+
+// Pedidos dos titulares e anonimização.
+$hojeLgpd = (new DateTimeImmutable('now', $fuso))->format('Y-m-d');
+$r = post('lgpd/registrarPedido.php', ['tipo' => 'anonimizacao', 'titular' => 'aluno', 'id_aluno' => $lia, 'solicitante' => 'Rosa Lgpd (mãe)',
+    'descricao' => 'Pediu a exclusão dos dados depois da transferência.'], $tGestao1);
+$pedidoLia = (int) ($r['json']['dados']['id_pedido'] ?? 0);
+verificar('pedido do titular: registrado com o prazo de 15 dias', $r['status'] === 201 && $pedidoLia > 0
+    && ($r['json']['dados']['prazo_em'] ?? '') === (new DateTimeImmutable($hojeLgpd))->modify('+15 days')->format('Y-m-d'), $r['texto']);
+verificar('pedido do titular: só a gestão; aluno de outra escola (404); data futura (422)',
+    post('lgpd/registrarPedido.php', ['tipo' => 'acesso', 'titular' => 'aluno', 'id_aluno' => $lia, 'solicitante' => 'X'], $tComum1)['status'] === 403
+    && post('lgpd/registrarPedido.php', ['tipo' => 'acesso', 'titular' => 'aluno', 'id_aluno' => $zeca, 'solicitante' => 'X'], $tGestao1)['status'] === 404
+    && post('lgpd/registrarPedido.php', ['tipo' => 'acesso', 'titular' => 'aluno', 'id_aluno' => $lia, 'solicitante' => 'X',
+        'recebido_em' => (new DateTimeImmutable($hojeLgpd))->modify('+1 day')->format('Y-m-d')], $tGestao1)['status'] === 422);
+$r = post('lgpd/pedidos.php', ['situacao' => 'aberto'], $tGestao1);
+verificar('pedidos: lista com o titular e a situação do prazo', $r['status'] === 200
+    && ($r['json']['dados']['pedidos'][0]['id_pedido'] ?? 0) === $pedidoLia && ($r['json']['dados']['pedidos'][0]['prazo'] ?? '') === 'no_prazo'
+    && ($r['json']['dados']['pedidos'][0]['nome_titular'] ?? '') === 'LIA LGPD' && ($r['json']['dados']['prazo_dias'] ?? 0) === 15, $r['texto']);
+verificar('anonimizar: sem a confirmação (422); aluno ainda ativo (409); só a gestão (403)',
+    post('lgpd/anonimizarAluno.php', ['id_aluno' => $lia], $tGestao1)['status'] === 422
+    && post('lgpd/anonimizarAluno.php', ['id_aluno' => $lia, 'confirmacao' => 'ANONIMIZAR'], $tGestao1)['status'] === 409
+    && post('lgpd/anonimizarAluno.php', ['id_aluno' => $lia, 'confirmacao' => 'ANONIMIZAR'], $tComum1)['status'] === 403
+    && valor("SELECT nome_aluno FROM tb_aluno WHERE id_aluno = ?", [$lia]) === 'LIA LGPD');
+$pdo->prepare("INSERT INTO tb_notificacao (id_aluno, id_responsavel, mensagem, status_notificacao, canal, assunto) VALUES (?, ?, 'Lia chegou atrasada.', 'Enviado', 'email', 'Aviso: Lia')")
+    ->execute([$lia, $respLia]);
+$pdo->prepare("INSERT INTO tb_atraso (id_aluno, id_coordenacao, motivo_atraso, observacao_atraso) VALUES (?, ?, 'Transporte', 'A mãe ligou')")->execute([$lia, $idCoord1]);
+$r = post('user/situacaoAluno.php', ['id_aluno' => $lia, 'situacao' => 'transferido'], $tGestao1);
+verificar('anonimizar: o aluno sai da escola antes (transferido)', $r['status'] === 200, $r['texto']);
+$r = post('lgpd/anonimizarAluno.php', ['id_aluno' => $lia, 'confirmacao' => 'ANONIMIZAR', 'id_pedido' => $pedidoLia], $tGestao1);
+$liaDepois = sql("SELECT nome_aluno, dta_nasc_aluno, genero_aluno, anonimizado_em FROM tb_aluno WHERE id_aluno = ?", [$lia])[0] ?? [];
+$rosaDepois = sql("SELECT nome_responsavel, cpf_responsavel, telefone_responsavel, email_responsavel, anonimizado_em FROM tb_responsavel WHERE id_responsavel = ?", [$respLia])[0] ?? [];
+verificar('anonimizar aluno que saiu: nome trocado, sem nascimento e gênero; o cadastro e os registros continuam', $r['status'] === 200
+    && ($liaDepois['nome_aluno'] ?? '') === "ALUNO ANONIMIZADO #$lia" && $liaDepois['dta_nasc_aluno'] === null && $liaDepois['anonimizado_em'] !== null
+    && valor("SELECT motivo_atraso || '|' || COALESCE(observacao_atraso, '-') FROM tb_atraso WHERE id_aluno = ?", [$lia]) === 'Transporte|-'
+    && (int) valor("SELECT count(*) FROM tb_matricula WHERE id_aluno = ?", [$lia]) >= 1, $r['texto']);
+verificar('anonimizar aluno: consentimento apagado (com o evento), textos dos avisos apagados, responsável só dele anonimizado',
+    (int) valor("SELECT count(*) FROM tb_consentimento_biometria WHERE id_aluno = ?", [$lia]) === 0
+    && valor("SELECT origem FROM tb_evento_consentimento_biometria WHERE id_aluno = ? ORDER BY id_evento DESC LIMIT 1", [$lia]) === 'anonimizacao'
+    && valor("SELECT mensagem || '|' || COALESCE(assunto, '-') FROM tb_notificacao WHERE id_aluno = ?", [$lia]) === '[apagado na anonimização]|-'
+    && ($rosaDepois['nome_responsavel'] ?? '') === "RESPONSÁVEL ANONIMIZADO #$respLia" && $rosaDepois['cpf_responsavel'] === null
+    && $rosaDepois['email_responsavel'] === null && $rosaDepois['telefone_responsavel'] === null
+    && ($r['json']['dados']['responsaveis_anonimizados'] ?? 0) === 1 && ($r['json']['dados']['pedido_concluido'] ?? null) === true, [$r['texto'], $rosaDepois]);
+$avisoLia = (int) valor("SELECT id_notificacao FROM tb_notificacao WHERE id_aluno = ? LIMIT 1", [$lia]);
+sql("UPDATE tb_notificacao SET status_notificacao = 'Pendente' WHERE id_notificacao = ?", [$avisoLia]);
+$r = post('notificacao/reenviar.php', ['id_notificacao' => $avisoLia], $tGestao1);
+verificar('aviso pendente de aluno anonimizado não sai pelo "Enviar"', in_array($r['status'], [404, 409], true)
+    && valor("SELECT status_notificacao FROM tb_notificacao WHERE id_notificacao = ?", [$avisoLia]) === 'Pendente', $r['texto']);
+verificar('anonimizar de novo: 409; o pedido ficou concluído', post('lgpd/anonimizarAluno.php', ['id_aluno' => $lia, 'confirmacao' => 'ANONIMIZAR'], $tGestao1)['status'] === 409
+    && valor("SELECT situacao FROM tb_pedido_titular WHERE id_pedido = ?", [$pedidoLia]) === 'concluido');
+$respSolo = (int) ($addResp($tGestao1, $carla, gerarCpf(602), '(11) 96666-0602', 'Masculino', ['nome_responsavel' => 'Tio Lgpd'])['json']['dados']['id_responsavel'] ?? 0);
+$r = post('lgpd/anonimizarResponsavel.php', ['id_responsavel' => $respSolo, 'confirmacao' => 'ANONIMIZAR'], $tGestao1);
+verificar('anonimizar responsável: sem nome, CPF e vínculos; o aluno continua', $r['status'] === 200 && $respSolo > 0
+    && valor("SELECT nome_responsavel || '|' || COALESCE(cpf_responsavel, '-') FROM tb_responsavel WHERE id_responsavel = ?", [$respSolo]) === "RESPONSÁVEL ANONIMIZADO #$respSolo|-"
+    && (int) valor("SELECT count(*) FROM tb_aluno_responsavel WHERE id_responsavel = ?", [$respSolo]) === 0
+    && valor("SELECT anonimizado_em FROM tb_aluno WHERE id_aluno = ?", [$carla]) === null, $r['texto']);
+verificar('anonimizar responsável de outra escola (404)', post('lgpd/anonimizarResponsavel.php', ['id_responsavel' => $respE, 'confirmacao' => 'ANONIMIZAR'], $t2)['status'] === 404);
+$r = post('lgpd/registrarPedido.php', ['tipo' => 'correcao', 'titular' => 'responsavel', 'id_responsavel' => $respE, 'solicitante' => 'Resp E'], $tGestao1);
+$pedidoE = (int) ($r['json']['dados']['id_pedido'] ?? 0);
+verificar('responder pedido: recusado com a resposta; de novo, 404', post('lgpd/responderPedido.php', ['id_pedido' => $pedidoE, 'situacao' => 'recusado',
+    'resposta' => 'Os dados já estavam corretos.'], $tGestao1)['status'] === 200
+    && post('lgpd/responderPedido.php', ['id_pedido' => $pedidoE, 'situacao' => 'concluido', 'resposta' => 'x'], $tGestao1)['status'] === 404
+    && valor("SELECT situacao FROM tb_pedido_titular WHERE id_pedido = ?", [$pedidoE]) === 'recusado');
+$r = post('lgpd/logAcesso.php', ['id_aluno' => $lia], $tGestao1);
+verificar('registro de acesso: a gestão vê quem abriu, exportou e anonimizou; a coordenação não (403)', $r['status'] === 200
+    && count(array_intersect(['ficha_aluno', 'exportacao', 'anonimizacao'], array_unique(array_column($r['json']['dados']['registros'] ?? [], 'tipo_dado')))) === 3
+    && post('lgpd/logAcesso.php', [], $tComum1)['status'] === 403, $r['texto']);
+
+// Retenção depois do cancelamento: configurável e comunicada, sem exclusão automática.
+$r = post('lgpd/retencao.php', [], $tComum1);
+verificar('retenção: 12 meses por padrão, nada apagado sozinho', $r['status'] === 200 && ($r['json']['dados']['retencao_meses'] ?? 0) === 12
+    && ($r['json']['dados']['exclusao_automatica'] ?? null) === false && ($r['json']['dados']['pode_editar'] ?? null) === false
+    && str_contains((string) ($r['json']['dados']['texto'] ?? ''), 'não apaga nada automaticamente'), $r['texto']);
+verificar('retenção: só a gestão muda; de 1 a 120 meses', post('lgpd/salvarRetencao.php', ['retencao_meses' => 24], $tComum1)['status'] === 403
+    && post('lgpd/salvarRetencao.php', ['retencao_meses' => 0], $tGestao1)['status'] === 422
+    && post('lgpd/salvarRetencao.php', ['retencao_meses' => 24], $tGestao1)['status'] === 200
+    && (int) valor("SELECT retencao_meses FROM tb_configuracao_escola WHERE id_escola = 1") === 24
+    && (post('lgpd/retencao.php', [], $tGestao1)['json']['dados']['retencao_meses'] ?? 0) === 24);
+$pdo->exec("UPDATE tb_configuracao_escola SET retencao_meses = 12 WHERE id_escola = 1");
 
 // ------------------------------------------------------------ ciclo de vida (migração 016)
 // No fim do arquivo de propósito: encerra o ano letivo da escola Helen Keller.
@@ -3289,9 +3489,8 @@ verificar('teste: a escola usa o sistema normalmente', $noCobranca('user/dashboa
 $whatsAntes = count(enviosWhatsapp('5511999990001'));
 $r = $noCobranca('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá. No teste.',
     'destinos' => [['id_responsavel' => $respA, 'canal' => 'whatsapp']], 'chave' => 'teste-' . bin2hex(random_bytes(8))], $tPlano1);
-verificar('teste: funciona como o Básico (WhatsApp vira link wa.me, nada vai ao provedor)', $r['status'] === 200
-    && ($r['json']['dados']['resultados'][0]['status'] ?? '') === 'pendente'
-    && str_starts_with((string) ($r['json']['dados']['resultados'][0]['link'] ?? ''), 'https://wa.me/') && count(enviosWhatsapp('5511999990001')) === $whatsAntes, $r['texto']);
+verificar('teste: como no Básico, a mensagem que a equipe envia sai pelo número do BioFrequência', $r['status'] === 200
+    && ($r['json']['dados']['resultados'][0]['status'] ?? '') === 'enviada' && count(enviosWhatsapp('5511999990001')) === $whatsAntes + 1, $r['texto']);
 
 // Todas as escolas passam do teste: a partir daqui, só usa quem tem plano.
 sql("UPDATE tb_coordenacao SET criado_em = ?, aprovado_em = NULL", [localParaUtcTeste($diaLocal(-20) . ' 12:00')]);
@@ -3450,7 +3649,6 @@ $whatsAntes = count(enviosWhatsapp('5511999990001'));
 $r = $noCobranca('notificacao/enviar.php', ['id_aluno' => $carla, 'mensagem' => 'Olá, {responsavel}. Escola no Pro.',
     'destinos' => [['id_responsavel' => $respA, 'canal' => 'whatsapp']], 'chave' => 'pro-' . bin2hex(random_bytes(8))], $tPlano1);
 verificar('escola Pro: a mensagem sai sozinha pelo WhatsApp', ($r['json']['dados']['resultados'][0]['status'] ?? '') === 'enviada'
-    && array_key_exists('link', $r['json']['dados']['resultados'][0] ?? []) && $r['json']['dados']['resultados'][0]['link'] === null
     && count(enviosWhatsapp('5511999990001')) === $whatsAntes + 1, $r['texto']);
 
 secao('Planos e cobrança: mensalidade em atraso');
@@ -3542,10 +3740,28 @@ verificar('voltar ao Pro antes do fim do período: desfaz a troca', $r['status']
 verificar('trocar de plano com a cobrança desligada: 409 cobranca_desligada',
     (post('assinatura/trocarPlano.php', ['plano' => 'basico'], $tPlano1)['json']['dados']['codigo'] ?? '') === 'cobranca_desligada');
 
-secao('Planos e cobrança: escola no Básico com canais próprios');
-$r = post('escola/salvarCanal.php', ['canal' => 'whatsapp', 'numero' => '(11) 3333-0002', 'id_numero' => '100000000000002', 'modelo' => 'aviso_escola', 'credencial' => $tokenWhats2], $tPlano2);
-verificar('a escola 2 tem WhatsApp e e-mail próprios', $r['status'] === 200
-    && (int) valor("SELECT count(*) FROM tb_canal_envio WHERE id_escola = ?", [$escola2]) === 2, $r['texto']);
+secao('Planos e cobrança: troca entre mensal e anual');
+verificar('coordenação não troca o ciclo: 403', $noCobranca('assinatura/trocarCiclo.php', ['ciclo' => 'anual'], $tPlanoComum1)['status'] === 403);
+verificar('ciclo inválido: 422', $noCobranca('assinatura/trocarCiclo.php', ['ciclo' => 'semanal'], $tPlano1)['status'] === 422);
+verificar('pedir o ciclo atual: 409 mesmo_ciclo',
+    ($noCobranca('assinatura/trocarCiclo.php', ['ciclo' => 'mensal'], $tPlano1)['json']['dados']['codigo'] ?? '') === 'mesmo_ciclo');
+$cicloNoBanco = fn() => sql('SELECT ciclo FROM tb_assinatura WHERE id_escola = 1')[0]['ciclo'] ?? null;
+$r = $noCobranca('assinatura/trocarCiclo.php', ['ciclo' => 'anual'], $tPlano1);
+$trocaCiclo = array_values(array_filter(pedidosAoAsaas(), fn($p) => $p['metodo'] === 'PUT' && $p['rota'] === "/subscriptions/$sub1"
+    && isset($p['corpo']['cycle'])));
+verificar('mensal -> anual: vale da próxima cobrança, sem proporcional; a tela já mostra o ciclo anual', $r['status'] === 200
+    && ($r['json']['dados']['ciclo'] ?? '') === 'anual' && $cicloNoBanco() === 'anual'
+    && str_contains((string) ($r['json']['mensagem'] ?? ''), 'R$ 4.500,00/ano') && str_contains((string) ($r['json']['mensagem'] ?? ''), 'sem cobrança proporcional'), $r['texto']);
+verificar('Asaas: a troca de ciclo manda YEARLY, o preço anual do Pro e updatePendingPayments, SEM split', count($trocaCiclo) === 1
+    && ($trocaCiclo[0]['corpo']['cycle'] ?? '') === 'YEARLY' && (float) ($trocaCiclo[0]['corpo']['value'] ?? 0) === 4500.0
+    && ($trocaCiclo[0]['corpo']['updatePendingPayments'] ?? null) === true && !array_key_exists('split', $trocaCiclo[0]['corpo']), $trocaCiclo);
+$r = $noCobranca('assinatura/trocarCiclo.php', ['ciclo' => 'mensal'], $tPlano1);
+verificar('anual -> mensal: volta ao mensal do Pro', $r['status'] === 200 && ($r['json']['dados']['ciclo'] ?? '') === 'mensal'
+    && $cicloNoBanco() === 'mensal' && str_contains((string) ($r['json']['mensagem'] ?? ''), 'R$ 450,00/mês'), $r['texto']);
+verificar('trocar o ciclo com a cobrança desligada: 409 cobranca_desligada',
+    (post('assinatura/trocarCiclo.php', ['ciclo' => 'anual'], $tPlano1)['json']['dados']['codigo'] ?? '') === 'cobranca_desligada');
+
+secao('Planos e cobrança: escola no Básico (envio manual pelo BioFrequência)');
 $r = $noCobranca('assinatura/assinar.php', ['plano' => 'basico', 'cpf_cnpj' => '529.982.247-25', 'nome' => 'Diretora da Vizinha', 'email' => 'diretora@vizinha.test'], $tPlano2);
 $assinatura2 = $assinaturaDaEscola($escola2);
 $criacao2 = array_values(array_filter(pedidosAoAsaas(), fn($p) => $p['metodo'] === 'POST' && $p['rota'] === '/subscriptions'))[1] ?? [];
@@ -3555,36 +3771,27 @@ verificar('a escola 2 assina o Básico com CPF: R$ 300 e o mesmo split', $r['sta
 $pagaEscola2 = simularNoAsaas('/_simular/payments/' . ($assinatura2['cobranca_atual_id'] ?? ''), ['status' => 'RECEIVED']);
 $avisoAsaas(['id' => 'evt_pago_escola2', 'event' => 'PAYMENT_RECEIVED', 'payment' => $pagaEscola2]);
 $r = $noCobranca('escola/canais.php', [], $tPlano2);
-verificar('Básico pago: canais dizem "Plano Básico: envio manual."', ($assinaturaDaEscola($escola2)['situacao'] ?? '') === 'ativa'
+verificar('Básico pago: envio manual, pelos canais do BioFrequência', ($assinaturaDaEscola($escola2)['situacao'] ?? '') === 'ativa'
     && ($r['json']['dados']['envio_automatico'] ?? null) === false && ($r['json']['dados']['plano_efetivo'] ?? '') === 'basico'
+    && ($r['json']['dados']['canais'] ?? null) === ['whatsapp' => true, 'email' => true]
     && ($r['json']['dados']['motivo_envio_manual']['texto'] ?? '') === 'Plano Básico: envio manual.', $r['texto']);
 [$whatsZeca, $emailsZeca] = [count(enviosWhatsapp('5511977770091')), count(emailsPara('resp.zeca@exemplo.test'))];
 $r = $noCobranca('notificacao/enviar.php', ['id_aluno' => $zeca, 'mensagem' => 'Olá, {responsavel}.',
     'destinos' => [['id_responsavel' => $respZeca, 'canal' => 'whatsapp'], ['id_responsavel' => $respZeca, 'canal' => 'email']],
     'chave' => 'basico-' . bin2hex(random_bytes(8))], $tPlano2);
 $porCanal = array_column($r['json']['dados']['resultados'] ?? [], null, 'canal');
-verificar('Básico, mesmo com WhatsApp e e-mail próprios: link wa.me e mailto:, nada sai pelos canais da escola',
-    ($porCanal['whatsapp']['status'] ?? '') === 'pendente' && str_starts_with((string) ($porCanal['whatsapp']['link'] ?? ''), 'https://wa.me/5511977770091?text=')
-    && ($porCanal['email']['status'] ?? '') === 'pendente' && str_starts_with((string) ($porCanal['email']['link'] ?? ''), 'mailto:resp.zeca@exemplo.test?subject=')
-    && count(enviosWhatsapp('5511977770091')) === $whatsZeca && count(emailsPara('resp.zeca@exemplo.test')) === $emailsZeca, $r['texto']);
-$idEmailPendente = (int) ($porCanal['email']['id_notificacao'] ?? 0);
-verificar('a lista de notificações traz o mailto: do e-mail pendente (nas duas APIs)',
-    str_starts_with((string) ($daLista($idEmailPendente, $tPlano2)['link'] ?? ''), 'mailto:resp.zeca@exemplo.test')
-    && naApiComCobranca(fn() => str_starts_with((string) ($daLista($idEmailPendente, $tPlano2)['link'] ?? ''), 'mailto:resp.zeca@exemplo.test')));
+verificar('Básico: a mensagem que a equipe escreve e envia sai pelo número e pelo e-mail do BioFrequência',
+    ($porCanal['whatsapp']['status'] ?? '') === 'enviada' && ($porCanal['email']['status'] ?? '') === 'enviada'
+    && !array_key_exists('link', $porCanal['email'] ?? [])
+    && count(enviosWhatsapp('5511977770091')) === $whatsZeca + 1 && count(emailsPara('resp.zeca@exemplo.test')) === $emailsZeca + 1, $r['texto']);
 $r = $noCobranca('notificacao/previa.php', ['id_aluno' => $zeca, 'mensagem' => 'Oi.',
     'destinos' => [['id_responsavel' => $respZeca, 'canal' => 'whatsapp'], ['id_responsavel' => $respZeca, 'canal' => 'email']]], $tPlano2);
-verificar('Básico: a prévia avisa WhatsApp por link e e-mail na fila', array_column($r['json']['dados']['envios'] ?? [], 'como') === ['link', 'fila'], $r['texto']);
+verificar('Básico: a prévia diz que sai pelo BioFrequência', array_column($r['json']['dados']['envios'] ?? [], 'saida') === ['biofrequencia', 'biofrequencia'], $r['texto']);
 $r = $noCobranca('notificacao/contatos.php', ['id_aluno' => $zeca], $tPlano2);
-verificar('Básico: contatos sem provedor automático, com o motivo', ($r['json']['dados']['provedores'] ?? []) === ['whatsapp' => false, 'email' => false]
+verificar('Básico: contatos com os canais do BioFrequência e o motivo do envio manual', ($r['json']['dados']['provedores'] ?? []) === ['whatsapp' => true, 'email' => true]
     && ($r['json']['dados']['envio_automatico'] ?? null) === false && ($r['json']['dados']['motivo_envio_manual']['codigo'] ?? '') === 'plano_basico', $r['texto']);
-$ultimoTesteCanal = fn() => valor("SELECT COALESCE(ultimo_teste_em::text, '') FROM tb_canal_envio WHERE id_escola = ? AND canal = 'whatsapp'", [$escola2]);
-[$testeCanalAntes, $whatsTeste] = [$ultimoTesteCanal(), count(enviosWhatsapp('5511988887777'))];
-$r = $noCobranca('escola/testarCanal.php', ['canal' => 'whatsapp', 'destino' => '11988887777'], $tPlano2);
-verificar('Básico: testar o WhatsApp da própria escola é do Pro (403 recurso_do_plano_pro), nada sai', $r['status'] === 403
-    && ($r['json']['dados']['codigo'] ?? '') === 'recurso_do_plano_pro' && str_contains((string) ($r['json']['mensagem'] ?? ''), 'Escola › Plano')
-    && $ultimoTesteCanal() === $testeCanalAntes && count(enviosWhatsapp('5511988887777')) === $whatsTeste, $r['texto']);
 
-// Aviso a cada registro no Básico: fica pendente, com o link, mesmo com o canal da escola.
+// Aviso a cada registro no Básico: fica pendente até alguém da escola clicar "Enviar".
 post('escola/salvarConfiguracao.php', ['aviso_entrada_atrasada' => true, 'resumo_periodico' => 'mensal'], $tPlano2);
 $bia = (int) ($novoAluno($tPlano2, $sala2, 'Bia Plano')['json']['dados']['id_aluno'] ?? 0);
 $respBia = (int) ($addResp($tPlano2, $bia, gerarCpf(77), '(11) 96666-0101', 'Feminino')['json']['dados']['id_responsavel'] ?? 0);
@@ -3594,18 +3801,29 @@ verificar('Básico: entrada atrasada com o aviso a cada registro ligado: o aviso
     && ($r['json']['dados']['avisos']['registro']['enviados'] ?? null) === 0 && ($r['json']['dados']['avisos']['registro']['na_fila'] ?? null) === 1
     && count(enviosWhatsapp('5511966660101')) === $whatsBia, $r['texto']);
 $idAvisoBia = (int) valor("SELECT id_notificacao FROM tb_notificacao WHERE id_aluno = ? AND tipo_aviso = 'registro_atraso'", [$bia]);
-verificar('Básico: o aviso pendente da Bia tem o link wa.me pronto', $respBia > 0
-    && str_starts_with((string) ($daLista($idAvisoBia, $tPlano2)['link'] ?? ''), 'https://wa.me/5511966660101?text='));
+$avisoBia = $daLista($idAvisoBia, $tPlano2);
+verificar('Básico: o aviso pendente da Bia guarda o texto (sem link wa.me nem mailto:)', $respBia > 0
+    && ($avisoBia['status_notificacao'] ?? '') === 'pendente' && str_contains((string) ($avisoBia['mensagem'] ?? ''), 'Bia Plano')
+    && !array_key_exists('link', $avisoBia) && !str_contains((string) ($avisoBia['mensagem'] ?? ''), 'wa.me'), $avisoBia);
+$r = $noCobranca('notificacao/reenviar.php', ['id_notificacao' => $idAvisoBia], $tPlano2);
+$nomeQuemEnviou = valor("SELECT c.nome_coordenacao FROM tb_notificacao n JOIN tb_coordenacao c ON c.id_coordenacao = n.envio_manual_por WHERE n.id_notificacao = ?", [$idAvisoBia]);
+$avisoBia = $daLista($idAvisoBia, $tPlano2);
+verificar('Básico: "Enviar" manda o aviso pelo número do BioFrequência e registra quem enviou e quando', $r['status'] === 200
+    && ($r['json']['dados']['status'] ?? '') === 'enviada' && $nomeQuemEnviou !== null && ($r['json']['dados']['enviado_por'] ?? '') === $nomeQuemEnviou
+    && ($avisoBia['envio_manual_por'] ?? '') === $nomeQuemEnviou && !empty($avisoBia['envio_manual_em']) && ($avisoBia['remetente_envio'] ?? '') === 'sistema'
+    && count(enviosWhatsapp('5511966660101')) === $whatsBia + 1
+    && str_contains((string) (array_slice(enviosWhatsapp('5511966660101'), -1)[0]['texto'] ?? ''), 'Escola Vizinha via BioFrequência'), [$r['texto'], $avisoBia]);
+verificar('Básico: "Enviar" de novo no mesmo aviso: 409, nada sai outra vez', $noCobranca('notificacao/reenviar.php', ['id_notificacao' => $idAvisoBia], $tPlano2)['status'] === 409
+    && count(enviosWhatsapp('5511966660101')) === $whatsBia + 1);
 $idErroPlano = (int) valor("INSERT INTO tb_notificacao (id_aluno, id_responsavel, mensagem, status_notificacao, canal, tipo_aviso, erro_envio)
     VALUES (?, ?, 'Teste de falha', 'Erro', 'whatsapp', 'manual', 'WhatsApp: o provedor recusou.') RETURNING id_notificacao", [$bia, $respBia]);
-$r = $noCobranca('notificacao/reenviar.php', ['id_notificacao' => $idErroPlano], $tPlano2);
-verificar('Básico: "tentar de novo" volta para pendente com o link wa.me, sem passar pelo canal da escola', $r['status'] === 200
-    && ($r['json']['dados']['status'] ?? '') === 'pendente' && str_starts_with((string) ($r['json']['dados']['link'] ?? ''), 'https://wa.me/5511966660101')
-    && count(enviosWhatsapp('5511966660101')) === $whatsBia, $r['texto']);
+$corridaPlano = paralelo(array_fill(0, 3, ['notificacao/reenviar.php', ['id_notificacao' => $idErroPlano], $tPlano2]));
+verificar('Básico: "Tentar de novo" com 3 cliques ao mesmo tempo sai uma vez só', count(array_filter($corridaPlano, fn($c) => ($c['json']['dados']['status'] ?? '') === 'enviada')) === 1
+    && count(enviosWhatsapp('5511966660101')) === $whatsBia + 2, array_column($corridaPlano, 'texto'));
 $resumosDaBia = fn() => (int) valor("SELECT count(*) FROM tb_notificacao WHERE id_aluno = ? AND tipo_aviso = 'resumo'", [$bia]);
 $r = $noCobranca('notificacao/resumoPeriodico.php', ['data' => $diaDoResumo], null, ["X-Chave-Agendador: $chaveAgendador"]);
 verificar('Básico: o resumo mensal às famílias não sai (a escola fica de fora)', $r['status'] === 200
-    && ($r['json']['dados']['escolas_sem_plano'] ?? 0) >= 1 && $resumosDaBia() === 0 && count(enviosWhatsapp('5511966660101')) === $whatsBia, $r['texto']);
+    && ($r['json']['dados']['escolas_sem_plano'] ?? 0) >= 1 && $resumosDaBia() === 0 && count(enviosWhatsapp('5511966660101')) === $whatsBia + 2, $r['texto']);
 
 secao('Planos e cobrança: cancelamento, alertas e equipe do sistema');
 verificar('coordenação não cancela: 403', $noCobranca('assinatura/cancelar.php', [], $tPlanoComum1)['status'] === 403);
@@ -4159,6 +4377,44 @@ verificar('IA fora do ar: 503 ia_indisponivel (provedor) e a pergunta volta para
 $r = post('ia/perguntar.php', ['pergunta' => 'Teste #limite-do-provedor#'], $tPlano1);
 verificar('cota gratuita da Cloudflare esgotada: 503 ia_indisponivel (limite_do_provedor), sem gastar o limite', $r['status'] === 503
     && ($r['json']['dados']['motivo'] ?? '') === 'limite_do_provedor' && str_contains((string) ($r['json']['mensagem'] ?? ''), 'amanhã') && $usoIa(1) === $usoAntes, $r['texto']);
+
+// Conversa guardada (migração 027): por conta e escola, cifrada, 30 dias.
+$escolaIa = (int) valor("SELECT id_escola FROM tb_coordenacao WHERE id_coordenacao = ?", [$idCoord1]);
+$conversaDoBanco = fn(int $idConta) => sql("SELECT * FROM tb_conversa_assistente_ia WHERE id_coordenacao = ? ORDER BY id_conversa", [$idConta]);
+$r = post('ia/situacao.php', [], $tPlano1);
+verificar('situação: a conversa é guardada por 30 dias', ($r['json']['dados']['conversa_guardada'] ?? null) === true
+    && ($r['json']['dados']['dias_da_conversa'] ?? 0) === 30, $r['texto']);
+$r = post('ia/conversa.php', [], $tPlano1);
+$itensIa = $r['json']['dados']['itens'] ?? [];
+verificar('conversa: as 2 perguntas respondidas, da mais antiga para a mais nova (as que falharam ficam de fora)', $r['status'] === 200
+    && ($r['json']['dados']['guardada'] ?? null) === true && count($itensIa) === 2 && count($conversaDoBanco($idCoord1)) === 2
+    && str_contains((string) ($itensIa[0]['pergunta'] ?? ''), $nomeIa) && str_contains((string) ($itensIa[0]['resposta'] ?? ''), 'precisa de atenção')
+    && ($itensIa[1]['pergunta'] ?? '') === 'Como está esta turma?' && ($itensIa[1]['turma'] ?? '') === $nomeSalaIa
+    && ($itensIa[1]['periodo'] ?? null) === ['inicio' => $d5, 'fim' => $hoje], $r['texto']);
+$linhasIa = $conversaDoBanco($idCoord1);
+verificar('banco: pergunta e resposta cifradas (gcm1:), nenhum nome de aluno em claro, vencem em 30 dias',
+    str_starts_with((string) $linhasIa[0]['pergunta_cifrada'], 'gcm1:') && str_starts_with((string) $linhasIa[0]['resposta_cifrada'], 'gcm1:')
+    && array_filter($nomesEscola1, fn($nome) => str_contains(json_encode($linhasIa, JSON_UNESCAPED_UNICODE), $nome)) === []
+    && (int) $linhasIa[0]['id_escola'] === $escolaIa
+    && (int) valor("SELECT EXTRACT(DAY FROM expira_em - criado_em) FROM tb_conversa_assistente_ia WHERE id_conversa = ?", [$linhasIa[0]['id_conversa']]) === 30);
+verificar('a conversa guardada não volta para a IA (cada pedido leva só system + a pergunta)',
+    count((array) ((array_slice($pedidosIa(), -1)[0] ?? [])['corpo']['messages'] ?? [])) === 2);
+$idGestaoIa = (int) valor("INSERT INTO tb_coordenacao (nome_coordenacao, email_coordenacao, senha_coordenacao, id_escola, papel, situacao, email_verificado_em)
+    VALUES ('Gestão IA', 'gestao-ia@escola.test', ?, ?, 'gestor', 'ativo', NOW()) RETURNING id_coordenacao", [password_hash('Senha@123', PASSWORD_BCRYPT), $escolaIa]);
+$tGestaoIa = $tokenNovo($idGestaoIa);
+$r = post('ia/conversa.php', [], $tGestaoIa);
+$r2 = post('ia/limparConversa.php', [], $tGestaoIa);
+verificar('outra conta da mesma escola (mesmo a gestão) não vê nem apaga a conversa de ninguém',
+    $r['status'] === 200 && ($r['json']['dados']['itens'] ?? null) === [] && ($r2['json']['dados']['apagadas'] ?? -1) === 0
+    && count($conversaDoBanco($idCoord1)) === 2, [$r['texto'], $r2['texto']]);
+sql("UPDATE tb_conversa_assistente_ia SET expira_em = NOW() - INTERVAL '1 second' WHERE id_conversa = ?", [$linhasIa[0]['id_conversa']]);
+$r = post('ia/conversa.php', [], $tPlano1);
+verificar('passados 30 dias, a pergunta sai da conversa e é apagada do banco', count($r['json']['dados']['itens'] ?? []) === 1
+    && count($conversaDoBanco($idCoord1)) === 1, $r['texto']);
+$r = post('ia/limparConversa.php', [], $tPlano1);
+verificar('limpar a conversa: DELETE de verdade, a tela volta vazia e o limite do dia não muda', $r['status'] === 200
+    && ($r['json']['dados']['apagadas'] ?? 0) === 1 && $conversaDoBanco($idCoord1) === []
+    && (post('ia/conversa.php', [], $tPlano1)['json']['dados']['itens'] ?? null) === [] && $usoIa(1) === $usoAntes, $r['texto']);
 
 // Plano: com a cobrança ligada, só o Pro.
 $escola4 = (int) valor("INSERT INTO tb_escola (nome_escola) VALUES ('Escola Básica') RETURNING id_escola");

@@ -7,6 +7,7 @@ require_once __DIR__ . '/../helpers/resposta.php';
 require_once __DIR__ . '/../helpers/escola.php';
 require_once __DIR__ . '/../helpers/indicadores.php';
 require_once __DIR__ . '/../helpers/cancelamento.php';
+require_once __DIR__ . '/../helpers/logAcessoDado.php';
 require_once __DIR__ . '/../Authentication/Authentication.php';
 
 /**
@@ -135,6 +136,8 @@ try {
     $idEscola = escolaDaCoordenacao($conexao, $idCoordenacao);
     $config = configuracaoDaEscola($conexao, $idEscola);
     $indicador = indicadoresDaJanela($conexao, $idEscola, $config, null, null, (int) $idAluno)['alunos'][(int) $idAluno] ?? null;
+    // Registro de acesso (LGPD): quem abriu a ficha do aluno e quando.
+    registrarAcessoDado($conexao, $idEscola, (int) $idCoordenacao, 'ficha_aluno', 'tb_aluno', (int) $idAluno, 'Ficha do aluno');
 
     enviarSucesso("Histórico carregado com sucesso.", [
         "pode_restaurar" => $conta['papel'] === 'gestor',

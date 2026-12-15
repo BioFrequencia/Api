@@ -33,18 +33,29 @@ const ENDPOINTS_LIBERADOS_SEM_ASSINATURA = [
     'conta/encerrarSessao.php',
     'conta/preferencias.php',
     'conta/salvarPreferencias.php',
+    // Os documentos legais: aceitar e ver os próprios aceites.
+    'conta/aceitar.php',
+    'conta/aceites.php',
     // O plano e o pagamento.
     'assinatura/situacao.php',
     'assinatura/assinar.php',
     'assinatura/trocarPlano.php',
+    'assinatura/trocarCiclo.php',
     'assinatura/cancelar.php',
     // Pedir ajuda.
     'suporte/abrirChamado.php',
     'suporte/listarChamados.php',
+    // Ver e apagar a própria conversa com o assistente (dado pessoal).
+    'ia/conversa.php',
+    'ia/limparConversa.php',
 ];
 
-/** Pastas inteiras liberadas: a área da equipe do sistema (cada endpoint exige ADMIN_EMAILS). */
-const PASTAS_LIBERADAS_SEM_ASSINATURA = ['admin/'];
+/**
+ * Pastas inteiras liberadas: a área da equipe do sistema (cada endpoint
+ * exige ADMIN_EMAILS) e os direitos dos titulares (LGPD: exportar,
+ * anonimizar, pedidos e retenção valem também com a escola bloqueada).
+ */
+const PASTAS_LIBERADAS_SEM_ASSINATURA = ['admin/', 'lgpd/'];
 
 /** O endpoint continua aberto para a escola bloqueada? null (desconhecido) nunca é. Função pura. */
 function endpointLiberadoSemAssinatura(?string $caminho): bool {

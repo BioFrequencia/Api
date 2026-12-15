@@ -7,6 +7,7 @@ require_once __DIR__ . '/../helpers/resposta.php';
 require_once __DIR__ . '/../helpers/senha.php';
 require_once __DIR__ . '/../helpers/sessao.php';
 require_once __DIR__ . '/../helpers/escola.php';
+require_once __DIR__ . '/../helpers/documentosLegais.php';
 require_once __DIR__ . '/../helpers/tentativas.php';
 require_once __DIR__ . '/../Authentication/tokenLogin.php';
 
@@ -130,6 +131,8 @@ try {
         "administrador"     => ehAdministrador($coordenacao['email_coordenacao']),
         "token"             => $token,
         "expira_em"         => time() + $duracaoSessao,
+        "termos_ativos"     => termosAtivos(),
+        "aceites_pendentes" => pendenciasDeAceite($conexao, (int) $coordenacao['id_coordenacao'], (string) $coordenacao['papel']),
     ]);
 } catch (PDOException $erro) {
     enviarErro("Erro no servidor ao tentar fazer login.", 500, $erro);
