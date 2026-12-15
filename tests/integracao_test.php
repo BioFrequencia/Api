@@ -2497,7 +2497,7 @@ $mensagemManual = ['id_aluno' => $carla, 'mensagem' => 'Olá, {responsavel}. Men
 $r = post('notificacao/previa.php', $mensagemManual, $t1);
 $previaManual = $r['json']['dados']['envios'] ?? [];
 verificar('prévia: a mensagem montada para cada responsável, sem enviar nada', $r['status'] === 200 && count($previaManual) === 2
-    && str_contains($previaManual[0]['mensagem'] ?? '', 'sobre Carla Teste (1A)') && ($previaManual[1]['como'] ?? '') === 'biofrequencia'
+    && str_contains($previaManual[0]['mensagem'] ?? '', 'sobre Carla Teste (1A)') && ($previaManual[1]['saida'] ?? '') === 'biofrequencia'
     && str_ends_with($previaManual[0]['rodape'] ?? '', 'responda SAIR.')
     && (int) valor("SELECT count(*) FROM tb_notificacao WHERE tipo_aviso = 'manual'") === 0, $r['texto']);
 verificar('prévia sem texto: 422', post('notificacao/previa.php', ['mensagem' => '  '] + $mensagemManual, $t1)['status'] === 422);
@@ -3182,6 +3182,11 @@ verificar('anonimizar aluno: consentimento apagado (com o evento), textos dos av
     && ($rosaDepois['nome_responsavel'] ?? '') === "RESPONSÁVEL ANONIMIZADO #$respLia" && $rosaDepois['cpf_responsavel'] === null
     && $rosaDepois['email_responsavel'] === null && $rosaDepois['telefone_responsavel'] === null
     && ($r['json']['dados']['responsaveis_anonimizados'] ?? 0) === 1 && ($r['json']['dados']['pedido_concluido'] ?? null) === true, [$r['texto'], $rosaDepois]);
+$avisoLia = (int) valor("SELECT id_notificacao FROM tb_notificacao WHERE id_aluno = ? LIMIT 1", [$lia]);
+sql("UPDATE tb_notificacao SET status_notificacao = 'Pendente' WHERE id_notificacao = ?", [$avisoLia]);
+$r = post('notificacao/reenviar.php', ['id_notificacao' => $avisoLia], $tGestao1);
+verificar('aviso pendente de aluno anonimizado não sai pelo "Enviar"', in_array($r['status'], [404, 409], true)
+    && valor("SELECT status_notificacao FROM tb_notificacao WHERE id_notificacao = ?", [$avisoLia]) === 'Pendente', $r['texto']);
 verificar('anonimizar de novo: 409; o pedido ficou concluído', post('lgpd/anonimizarAluno.php', ['id_aluno' => $lia, 'confirmacao' => 'ANONIMIZAR'], $tGestao1)['status'] === 409
     && valor("SELECT situacao FROM tb_pedido_titular WHERE id_pedido = ?", [$pedidoLia]) === 'concluido');
 $respSolo = (int) ($addResp($tGestao1, $carla, gerarCpf(602), '(11) 96666-0602', 'Masculino', ['nome_responsavel' => 'Tio Lgpd'])['json']['dados']['id_responsavel'] ?? 0);
@@ -3781,7 +3786,7 @@ verificar('Básico: a mensagem que a equipe escreve e envia sai pelo número e p
     && count(enviosWhatsapp('5511977770091')) === $whatsZeca + 1 && count(emailsPara('resp.zeca@exemplo.test')) === $emailsZeca + 1, $r['texto']);
 $r = $noCobranca('notificacao/previa.php', ['id_aluno' => $zeca, 'mensagem' => 'Oi.',
     'destinos' => [['id_responsavel' => $respZeca, 'canal' => 'whatsapp'], ['id_responsavel' => $respZeca, 'canal' => 'email']]], $tPlano2);
-verificar('Básico: a prévia diz que sai pelo BioFrequência', array_column($r['json']['dados']['envios'] ?? [], 'como') === ['biofrequencia', 'biofrequencia'], $r['texto']);
+verificar('Básico: a prévia diz que sai pelo BioFrequência', array_column($r['json']['dados']['envios'] ?? [], 'saida') === ['biofrequencia', 'biofrequencia'], $r['texto']);
 $r = $noCobranca('notificacao/contatos.php', ['id_aluno' => $zeca], $tPlano2);
 verificar('Básico: contatos com os canais do BioFrequência e o motivo do envio manual', ($r['json']['dados']['provedores'] ?? []) === ['whatsapp' => true, 'email' => true]
     && ($r['json']['dados']['envio_automatico'] ?? null) === false && ($r['json']['dados']['motivo_envio_manual']['codigo'] ?? '') === 'plano_basico', $r['texto']);

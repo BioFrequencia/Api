@@ -219,6 +219,22 @@ function hashDoTelefone(string $telefone): string {
 }
 
 /**
+ * Hashes das duas grafias de um celular brasileiro: a Meta pode mandar o
+ * wa_id sem o nono dígito (55 + DDD + 8) e o cadastro tem com ele, ou o
+ * contrário. O descadastro vale para qualquer uma. Função pura.
+ */
+function hashesDoTelefone(string $telefone): array {
+    $digitos = preg_replace('/\D/', '', $telefone) ?? '';
+    $variantes = [$digitos];
+    if (strlen($digitos) === 13 && str_starts_with($digitos, '55') && $digitos[4] === '9') {
+        $variantes[] = substr($digitos, 0, 4) . substr($digitos, 5);
+    } elseif (strlen($digitos) === 12 && str_starts_with($digitos, '55') && $digitos[4] >= '6') {
+        $variantes[] = substr($digitos, 0, 4) . '9' . substr($digitos, 4);
+    }
+    return array_map(fn(string $v): string => hash('sha256', $v), $variantes);
+}
+
+/**
  * O telefone respondeu SAIR ao número do BioFrequência? Sem banco (ou sem
  * a migração 026), vale que não: o envio segue como antes.
  */
@@ -228,8 +244,10 @@ function whatsappDescadastrado(string $telefoneInternacional): bool {
         return false;
     }
     try {
-        $busca = $conexao->prepare("SELECT 1 FROM tb_descadastro_whatsapp WHERE telefone_hash = ?");
-        $busca->execute([hashDoTelefone($telefoneInternacional)]);
+        $hashes = hashesDoTelefone($telefoneInternacional);
+        $busca = $conexao->prepare("SELECT 1 FROM tb_descadastro_whatsapp WHERE telefone_hash IN ("
+            . implode(',', array_fill(0, count($hashes), '?')) . ")");
+        $busca->execute($hashes);
         return $busca->fetchColumn() !== false;
     } catch (PDOException $erro) {
         error_log('[BioFrequenciaApi] Descadastro do WhatsApp não lido: ' . $erro->getMessage());

@@ -113,7 +113,7 @@ function contatoDoCanal(array $responsavel, string $canal): ?string {
 /**
  * A prévia (e o que o envio vai gravar), sem banco: para cada destino, a
  * mensagem montada para aquele responsável, o contato, o rodapé que o
- * envio acrescenta e como ela sai - 'biofrequencia' (pelo canal do
+ * envio acrescenta e como ela sai ('saida') - 'biofrequencia' (pelo canal do
  * BioFrequência) ou 'indisponivel' (o canal ainda não está configurado:
  * fica pendente em Notificações).
  *
@@ -162,7 +162,9 @@ function montarEnvios(array $aluno, array $responsaveis, array $destinos, string
             'responder_para' => $canal === 'email' ? $dadosEscola['email'] : null,
             'rodape' => $canal === 'whatsapp' ? rodapeDoWhatsapp($escola)
                 : rodapeDoEmail($escola, $dadosEscola['email'] !== null, urlPublicaDaApi() !== null ? '(link para descadastrar)' : null),
-            'como' => $provedores[$canal] ? 'biofrequencia' : 'indisponivel',
+            // 'como' mantém os valores que o desktop e o tablet já publicados entendem.
+            'como' => $provedores[$canal] ? 'automatico' : 'fila',
+            'saida' => $provedores[$canal] ? 'biofrequencia' : 'indisponivel',
         ];
     }
     if ($envios === [] && $erros === []) {

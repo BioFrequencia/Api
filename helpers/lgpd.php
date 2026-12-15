@@ -210,7 +210,7 @@ function dadosDoResponsavel(PDO $conexao, int $idResponsavel, int $idEscola): ar
             'email_descadastrado' => $email !== '' && (bool) linhasDe($conexao,
                 "SELECT 1 FROM tb_descadastro_email WHERE id_escola = ? AND email_hash = ?", [$idEscola, hashDoEmailDeAviso($email)]),
             'whatsapp_descadastrado' => $telefone !== null && (bool) linhasDe($conexao,
-                "SELECT 1 FROM tb_descadastro_whatsapp WHERE telefone_hash = ?", [hashDoTelefone($telefone)]),
+                "SELECT 1 FROM tb_descadastro_whatsapp WHERE telefone_hash IN (?, ?)", array_pad(hashesDoTelefone($telefone), 2, '')),
         ],
     ];
 }

@@ -5,6 +5,7 @@ require_once __DIR__ . '/../database/conexao.php';
 require_once __DIR__ . '/../helpers/resposta.php';
 require_once __DIR__ . '/../helpers/escola.php';
 require_once __DIR__ . '/../helpers/mensagemManual.php';
+require_once __DIR__ . '/../helpers/lgpd.php';
 require_once __DIR__ . '/../Authentication/Authentication.php';
 
 /**
@@ -34,25 +35,30 @@ try {
     $trava = $conexao->prepare("
         UPDATE tb_notificacao n SET enviando_desde = NOW()
         FROM tb_aluno a, tb_sala s
-        WHERE n.id_notificacao = ? AND n.status_notificacao IN (?, ?)
+        WHERE n.id_notificacao = ? AND n.status_notificacao IN (?, ?) AND n.mensagem IS DISTINCT FROM ?
           AND (n.enviando_desde IS NULL OR n.enviando_desde < NOW() - INTERVAL '2 minutes')
           AND a.id_aluno = n.id_aluno AND s.id_sala = a.id_sala AND s.id_escola = ?
         RETURNING n.id_notificacao, n.id_responsavel, n.id_aluno, n.canal, n.mensagem, n.assunto, a.nome_aluno
     ");
-    $trava->execute([$idNotificacao, NOTIFICACAO_PENDENTE, NOTIFICACAO_ERRO, $idEscola]);
+    $trava->execute([$idNotificacao, NOTIFICACAO_PENDENTE, NOTIFICACAO_ERRO, MARCA_DA_ANONIMIZACAO, $idEscola]);
     $linha = $trava->fetch(PDO::FETCH_ASSOC);
     if (!$linha) {
         $existe = $conexao->prepare("
-            SELECT n.status_notificacao FROM tb_notificacao n
+            SELECT n.status_notificacao, n.mensagem FROM tb_notificacao n
             JOIN tb_aluno a ON a.id_aluno = n.id_aluno
             JOIN tb_sala s ON s.id_sala = a.id_sala
             WHERE n.id_notificacao = ? AND s.id_escola = ?
         ");
         $existe->execute([$idNotificacao, $idEscola]);
-        $status = $existe->fetchColumn();
-        if ($status === false) {
+        $existente = $existe->fetch(PDO::FETCH_ASSOC);
+        if ($existente === false) {
             enviarErro("Mensagem não encontrada nesta escola.", 404);
         }
+        // O aluno foi anonimizado: o texto foi apagado e o aviso não sai mais.
+        if ($existente['mensagem'] === MARCA_DA_ANONIMIZACAO) {
+            enviarErro("Esta mensagem foi apagada na anonimização do aluno e não pode ser enviada.", 409);
+        }
+        $status = $existente['status_notificacao'];
         enviarErro($status === NOTIFICACAO_ENVIADA
             ? "Esta mensagem já foi enviada."
             : "Esta mensagem já está sendo enviada. Atualize a lista em instantes.", 409);

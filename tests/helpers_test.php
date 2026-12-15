@@ -989,8 +989,8 @@ $envios = montarEnvios(['nome' => 'Ana Souza', 'turma' => '1º A'], $responsavei
     'Olá, {responsavel}: {aluno}.', 'E.E. Teste', '2026-11-06', ['whatsapp' => false, 'email' => true]);
 afirmar('prévia: a mensagem montada para cada responsável e canal', $envios['erros'] === [] && count($envios['envios']) === 2
     && $envios['envios'][0]['mensagem'] === 'Olá, Maria: Ana Souza.' && $envios['envios'][0]['contato'] === '5511988887777');
-afirmar('prévia: WhatsApp não configurado fica indisponível; e-mail sai pelo BioFrequência, com assunto', $envios['envios'][0]['como'] === 'indisponivel'
-    && $envios['envios'][1]['como'] === 'biofrequencia' && $envios['envios'][1]['assunto'] === 'Aviso da E.E. Teste: Ana Souza');
+afirmar('prévia: WhatsApp não configurado fica indisponível; e-mail sai pelo BioFrequência, com assunto', $envios['envios'][0]['saida'] === 'indisponivel'
+    && $envios['envios'][1]['saida'] === 'biofrequencia' && $envios['envios'][0]['como'] === 'fila' && $envios['envios'][1]['como'] === 'automatico' && $envios['envios'][1]['assunto'] === 'Aviso da E.E. Teste: Ana Souza');
 afirmar('prévia: o rodapé do WhatsApp (SAIR) e o do e-mail (sem e-mail para respostas)',
     str_ends_with($envios['envios'][0]['rodape'], 'responda SAIR.') && str_contains($envios['envios'][1]['rodape'], 'não recebe respostas'));
 $semContato = montarEnvios(['nome' => 'Ana Souza', 'turma' => '1º A'], $responsaveisTeste,
@@ -1464,6 +1464,9 @@ foreach (['EMAIL_API_URL', 'EMAIL_API_TOKEN', 'EMAIL_REMETENTE', 'EMAIL_AVISOS_R
     putenv($variavel);
 }
 afirmar('e-mail: sem provedor nenhum, não configurado', provedorHttpDeEmail(true) === null && !emailConfigurado(true));
+afirmar('descadastro: celular com e sem o nono dígito casam', hashesDoTelefone('5511987654321') === [hash('sha256', '5511987654321'), hash('sha256', '551187654321')]
+    && hashesDoTelefone('551187654321') === [hash('sha256', '551187654321'), hash('sha256', '5511987654321')]
+    && hashesDoTelefone('551132654321') === [hash('sha256', '551132654321')]);
 afirmar('descadastro: guarda só o hash dos dígitos', hashDoTelefone('+55 (11) 99999-0001') === hash('sha256', '5511999990001'));
 $segredoMeta = 'segredo-do-app';
 $corpoMeta = '{"entry":[]}';
