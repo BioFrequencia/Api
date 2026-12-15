@@ -1450,6 +1450,10 @@ afirmar('e-mail do aviso: cor inválida cai na padrão; sem e-mail para resposta
     str_contains(emailDoAviso('E', 'Oi', false, 'red;x:1')['html'], 'background:' . COR_PADRAO_DO_EMAIL)
     && str_contains(emailDoAviso('E', 'Oi', false)['texto'], 'use o contato dela.')
     && str_ends_with(emailDoAviso('E', 'Oi', false)['texto'], 'Para não receber mais estes e-mails, peça à escola.'));
+// O CI define EMAIL_AVISOS_* no ambiente do job: aqui o teste parte sem elas.
+foreach (['EMAIL_AVISOS_API_URL', 'EMAIL_AVISOS_API_TOKEN', 'EMAIL_AVISOS_REMETENTE'] as $variavel) {
+    putenv($variavel);
+}
 putenv('EMAIL_API_URL=https://api.brevo.com/v3/smtp/email');
 putenv('EMAIL_API_TOKEN=token-conta');
 putenv('EMAIL_REMETENTE=BioFrequência <conta@bio.test>');
@@ -1913,9 +1917,16 @@ afirmar('plano Básico: e-mail fica pendente com o texto (sem remetente)', entre
     ['envio_automatico' => false]) === [ENVIO_SEM_PROVEDOR, 'Olá.', null, null]);
 afirmar('plano Básico: sem contato continua erro', entregaManual('email', ['email_responsavel' => ''], 'Olá.')[0] === ENVIO_FALHOU
     && entregaManual('whatsapp', ['telefone_responsavel' => '123'], 'Olá.')[0] === ENVIO_FALHOU);
+// O CI define WHATSAPP_* no ambiente do job: aqui o teste parte sem provedor e devolve depois.
+$whatsappDoAmbiente = [getenv('WHATSAPP_API_URL'), getenv('WHATSAPP_TOKEN')];
+putenv('WHATSAPP_API_URL');
+putenv('WHATSAPP_TOKEN');
 afirmar('"Enviar" da escola no Básico: vai ao canal do BioFrequência (aqui sem provedor: continua pendente, sem remetente)',
     entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Oi', null, ['envio_automatico' => false, 'nome' => 'Escola'], true) === [ENVIO_SEM_PROVEDOR, 'Oi', null, null]
     && entregarMensagem('whatsapp', ['telefone_responsavel' => '123'], 'Aviso', 'Oi', null, ['envio_automatico' => false], true)[0] === ENVIO_FALHOU);
+foreach (['WHATSAPP_API_URL' => $whatsappDoAmbiente[0], 'WHATSAPP_TOKEN' => $whatsappDoAmbiente[1]] as $variavel => $valor) {
+    putenv($valor === false ? $variavel : "$variavel=$valor");
+}
 putenv('COBRANCA_ATIVA=1');
 afirmar('cobrança ligada: sem saber a escola, o envio é manual', entregarMensagem('whatsapp', $respTeste, 'Aviso', 'Oi', null, null)[0] === ENVIO_SEM_PROVEDOR);
 afirmar('cobrança ligada: a escola que diz ter envio automático, sem como conferir o plano no banco, fica no envio manual',
