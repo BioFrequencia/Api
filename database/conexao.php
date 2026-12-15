@@ -9,6 +9,13 @@ try {
        ";port=" . DB_PORT .
        ";dbname=" . DB_NAME;
 
+    // DB_SSLMODE (ex.: "require") exige TLS até o Supabase. Vazio mantém o
+    // padrão do libpq ("prefer"), para não quebrar o ambiente local.
+    $sslmode = trim((string) getenv('DB_SSLMODE'));
+    if (in_array($sslmode, ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full'], true)) {
+        $dsn .= ";sslmode=" . $sslmode;
+    }
+
     // ATTR_EMULATE_PREPARES precisa ser true quando DB_HOST é o connection
     // pooler do Supabase em modo Transaction (porta 6543, PgBouncer): nesse
     // modo, cada query de uma "sessão" pode ser roteada pra uma conexão de
