@@ -21,7 +21,7 @@ Status: **ok** (já atendido), **corrigido agora** (ajustado na branch `feat/sec
 | 11 | Expiração de sessão | ok | `tb_sessao.expira_em` conferido a cada requisição (`helpers/sessao.php`); troca de senha encerra as outras sessões (`conta/alterarSenha.php`). |
 | 12 | Secrets | ok | Só em variáveis de ambiente do Render/Vercel (`render.yaml` sem valores); nada versionado. Rotacionar se alguém da equipe sair. |
 | 13 | CORS | ok | `helpers/cors.php`: lista `CORS_ORIGENS`, sem curinga em produção, com `Vary: Origin`. |
-| 14 | Logs | corrigido agora | `error_log` só grava IDs e motivos técnicos, sem nome, e-mail, CPF ou telefone; `helpers/logAcessoDado.php` registra quem acessou dado pessoal. |
+| 14 | Logs | ok | `error_log` só grava IDs e motivos técnicos, sem nome, e-mail, CPF ou telefone; `helpers/logAcessoDado.php` registra quem acessou dado pessoal. |
 | 15 | Backups (Supabase) | pendente - decisão do dono | Plano Free do Supabase não tem backup diário restaurável pelo painel. Recomendado: plano Pro (backup diário, 7 dias) ou `pg_dump` semanal automatizado guardado fora do Supabase. |
 | 16 | Criptografia | ok | Biometria (digital e facial) cifrada com AES-256-GCM em `helpers/criptografia.php`; banco com TLS (`DB_SSLMODE`, corrigido agora) e disco cifrado no Supabase. |
 | 17 | Dependências | ok / rotina | `composer.lock` e `package-lock.json` versionados; rodar `npm audit` e `composer audit` mensalmente e ativar Dependabot no GitHub (decisão do dono). |
